@@ -7,7 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from .models import Tecnologo, BloqueHorario, CitaMedica
+from .models import Tecnologo, BloqueHorario, CitaMedica, autocancelar_citas_vencidas
 from .serializers import TecnologoSerializer, BloqueHorarioSerializer, CitaMedicaSerializer
 
 
@@ -36,39 +36,157 @@ class CitaMedicaViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.R
     serializer_class = CitaMedicaSerializer
     permission_classes = [IsAuthenticated]
 
-
-    def perform_create(self, serializer):
-        from accounts.consent import requiere_salud, ERROR_CONSENTIMIENTO_SALUD
-        if not requiere_salud(self.request.user):
-            from rest_framework.exceptions import ValidationError
-            raise ValidationError({'code': ERROR_CONSENTIMIENTO_SALUD, 'detail': 'Debes autorizar el tratamiento de tus datos de salud visual para agendar una cita.'})
-        serializer.save(cliente=self.request.user)
+    def get_permissions(self):
+        if self.action == 'create':
+            return [AllowAny()]
+        return [IsAuthenticated()]
 
     def get_queryset(self):
+        autocancelar_citas_vencidas()
         qs = CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal')
+        if not self.request.user.is_authenticated:
+            return qs.none()
         if self.request.user.role == 'CLIENTE':
             return qs.filter(cliente=self.request.user)
         return qs
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        bloque_id = serializer.validated_data['bloque'].id
+        user = request.user
+        created_tokens = None
+
+        if not user.is_authenticated:
+            # Flujo de agendamiento para usuario invitado (guest)
+            guest_nombre = (request.data.get('guest_nombre') or '').strip()
+            guest_rut = (request.data.get('guest_rut') or '').strip()
+            guest_email = (request.data.get('guest_email') or '').strip().lower()
+            guest_telefono = (request.data.get('guest_telefono') or '').strip()
+            consiente_salud = bool(request.data.get('consiente_salud'))
+
+            if not guest_nombre:
+                return Response({'error': 'Debes ingresar tu nombre completo.'}, status=status.HTTP_400_BAD_REQUEST)
+            if not guest_rut:
+                return Response({'error': 'Debes ingresar tu RUT.'}, status=status.HTTP_400_BAD_REQUEST)
+            if not guest_email:
+                return Response({'error': 'Debes ingresar tu correo electrónico.'}, status=status.HTTP_400_BAD_REQUEST)
+            if not guest_telefono:
+                return Response({'error': 'Debes ingresar un teléfono o WhatsApp de contacto.'}, status=status.HTTP_400_BAD_REQUEST)
+            if not consiente_salud:
+                return Response({'error': 'Debes autorizar el tratamiento de datos de salud visual para agendar la cita.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            from django.core.validators import validate_email
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            from accounts.serializers import normalizar_rut, rut_tiene_dv_valido, normalizar_telefono
+            from accounts.models import CustomUser, PerfilCliente
+            from accounts.consent import sellar_salud, sellar_terminos
+
+            try:
+                validate_email(guest_email)
+            except DjangoValidationError:
+                return Response({'error': 'El correo electrónico no es válido.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            rut_norm = normalizar_rut(guest_rut)
+            if not rut_tiene_dv_valido(rut_norm):
+                return Response({'error': 'El RUT ingresado no es válido (verifica dígitos y dígito verificador).'}, status=status.HTTP_400_BAD_REQUEST)
+
+            try:
+                tel_norm = normalizar_telefono(guest_telefono)
+            except Exception:
+                tel_norm = guest_telefono
+
+            partes = guest_nombre.split(' ', 1)
+            f_name = partes[0]
+            l_name = partes[1] if len(partes) > 1 else ''
+
+            existing = CustomUser.objects.filter(email=guest_email).first()
+            if existing:
+                user = existing
+                if not user.first_name:
+                    user.first_name = f_name
+                if not user.last_name and l_name:
+                    user.last_name = l_name
+                if not user.telefono:
+                    user.telefono = tel_norm or guest_telefono
+            else:
+                user = CustomUser.objects.create_guest(
+                    email=guest_email,
+                    first_name=f_name,
+                    last_name=l_name,
+                    telefono=tel_norm or guest_telefono,
+                )
+
+            sellar_salud(user, request=request)
+            sellar_terminos(user, request=request)
+            user.save()
+
+            perfil = PerfilCliente.objects.filter(user=user).first()
+            if not perfil:
+                rut_conflict = PerfilCliente.objects.filter(rut=rut_norm).exclude(user=user).first()
+                if rut_conflict:
+                    return Response({'error': f'El RUT {guest_rut} ya se encuentra registrado con otra cuenta. Inicia sesión para continuar.'}, status=status.HTTP_409_CONFLICT)
+                perfil = PerfilCliente.objects.create(
+                    user=user,
+                    rut=rut_norm,
+                    telefono=tel_norm or guest_telefono,
+                )
+            else:
+                if not perfil.rut:
+                    rut_conflict = PerfilCliente.objects.filter(rut=rut_norm).exclude(user=user).first()
+                    if not rut_conflict:
+                        perfil.rut = rut_norm
+                if not perfil.telefono:
+                    perfil.telefono = tel_norm or guest_telefono
+                perfil.save()
+
+            from rest_framework_simplejwt.tokens import RefreshToken
+            token = RefreshToken.for_user(user)
+            created_tokens = {
+                'access': str(token.access_token),
+                'refresh': str(token),
+                'is_guest': getattr(user, 'is_guest', True),
+                'email': user.email,
+                'nombre': user.get_full_name() or user.email,
+            }
+        else:
+            from accounts.consent import requiere_salud, ERROR_CONSENTIMIENTO_SALUD
+            if not requiere_salud(user):
+                return Response(
+                    {'code': ERROR_CONSENTIMIENTO_SALUD, 'error': 'Debes autorizar el tratamiento de tus datos de salud visual para agendar una cita.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        bloque_id = request.data.get('bloque')
+        if not bloque_id:
+            return Response({'error': 'Debes seleccionar un bloque horario.'}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
             bloque = BloqueHorario.objects.select_for_update().select_related('tecnologo__sucursal').get(id=bloque_id, disponible=True)
         except BloqueHorario.DoesNotExist:
             return Response({'error': 'El bloque seleccionado ya no esta disponible.'}, status=status.HTTP_400_BAD_REQUEST)
+
         if bloque.fecha < date.today() or (bloque.fecha == date.today() and bloque.hora_inicio <= timezone.localtime().time()):
             return Response({'error': 'No se puede agendar en una fecha pasada.'}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
-            cita = CitaMedica.objects.create(cliente=request.user, bloque=bloque, estado='AGENDADA')
+            cita = CitaMedica.objects.create(cliente=user, bloque=bloque, estado='AGENDADA')
         except IntegrityError:
             return Response({'error': 'Este bloque ya fue reservado por otro paciente.'}, status=status.HTTP_400_BAD_REQUEST)
+
         bloque.disponible = False
         bloque.save(update_fields=['disponible'])
         cita = CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal').get(pk=cita.pk)
-        return Response(self.get_serializer(cita).data, status=status.HTTP_201_CREATED)
+
+        from core.notifications import notify_cita
+        cid = cita.pk
+        transaction.on_commit(lambda: notify_cita(
+            CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal').get(pk=cid), 'agendada'
+        ))
+
+        res_data = self.get_serializer(cita).data
+        if created_tokens:
+            res_data['tokens'] = created_tokens
+
+        return Response(res_data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'], url_path='cancelar')
     def cancelar(self, request, pk=None):

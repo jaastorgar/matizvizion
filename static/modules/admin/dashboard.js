@@ -87,7 +87,20 @@ var BASE_TXT = { LEGAL:'Legal', FABRICANTE:'Técnica', CONFORT:'Confort' };
           '<div class="mv-dash-panel d-none" id="pane-devoluciones"><h2 class="h5 mb-3">Mesa de resolución de garantías</h2><p class="text-secondary small mb-3">Abre cada caso para ver el marco de garantía aplicable y elegir la resolución. Solo <em>Devolución</em> mueve el estado de la orden y repone stock; cambio, reparación y re-hacer registran el caso.</p><div id="dev-body"></div></div>' +
           '<div class="mv-dash-panel d-none" id="pane-stock"><h2 class="h5 mb-3">Productos con stock bajo o agotados</h2><div id="stock-body"></div></div>' +
           '<div class="mv-dash-panel d-none" id="pane-citas"><h2 class="h5 mb-3">Citas del día</h2><div id="citas-body"></div></div>' +
-          '<div class="mv-dash-panel d-none" id="pane-rut"><h2 class="h5 mb-3">Buscar cliente por RUT</h2><input type="text" class="form-control mb-3" id="rut-input" placeholder="Ej: 11.111.111-1" /><div id="rut-body"></div></div>' +
+          '<div class="mv-dash-panel d-none" id="pane-rut">' +
+  '<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">' +
+    '<div>' +
+      '<h2 class="h5 mb-1"><i class="bi bi-search"></i> Búsqueda 360° de cliente</h2>' +
+      '<p class="text-secondary small mb-0">Consulta por RUT, correo o nombre para ver la ficha completa del paciente, pedidos, citas y recetas.</p>' +
+    '</div>' +
+  '</div>' +
+  '<div class="input-group mb-3">' +
+    '<span class="input-group-text bg-white"><i class="bi bi-person-vcard text-success"></i></span>' +
+    '<input type="text" class="form-control" id="rut-input" placeholder="Ej: 7.108.640-2 o correo electrónico..." autocomplete="off" />' +
+    '<button class="btn btn-cta" type="button" id="btn-buscar-rut"><i class="bi bi-search"></i> Buscar</button>' +
+  '</div>' +
+  '<div id="rut-body"></div>' +
+'</div>' +
         '</section>' +
       '</div>';
     root.querySelectorAll('.mv-side-item').forEach(function (b){
@@ -95,10 +108,34 @@ var BASE_TXT = { LEGAL:'Legal', FABRICANTE:'Técnica', CONFORT:'Confort' };
         root.querySelectorAll('.mv-side-item').forEach(function (x){ x.classList.remove('active'); });
         b.classList.add('active');
         ['pedidos','devoluciones','stock','citas','rut'].forEach(function (p){ document.getElementById('pane-' + p).classList.toggle('d-none', p !== b.getAttribute('data-pane')); });
-        if (b.getAttribute('data-pane') === 'rut') { var ri = document.getElementById('rut-input'); if (ri) ri.focus(); renderRut(''); }
+        if (b.getAttribute('data-pane') === 'rut') {
+          var ri = document.getElementById('rut-input');
+          if (ri) { ri.focus(); renderRut(ri.value); }
+        }
       });
     });
-    var ri = document.getElementById('rut-input'); if (ri) ri.addEventListener('input', function (){ renderRut(ri.value); });
+    var ri = document.getElementById('rut-input');
+    var btnSearch = document.getElementById('btn-buscar-rut');
+    var rutDebounce = null;
+    if (ri) {
+      ri.addEventListener('input', function (){
+        if (fmtRut) ri.value = fmtRut(ri.value);
+        clearTimeout(rutDebounce);
+        rutDebounce = setTimeout(function (){ renderRut(ri.value); }, 280);
+      });
+      ri.addEventListener('keypress', function (e){
+        if (e.key === 'Enter') {
+          clearTimeout(rutDebounce);
+          renderRut(ri.value);
+        }
+      });
+    }
+    if (btnSearch && ri) {
+      btnSearch.addEventListener('click', function (){
+        clearTimeout(rutDebounce);
+        renderRut(ri.value);
+      });
+    }
   }
 
   function renderPedidos(filterRut){
@@ -119,7 +156,185 @@ ORDMAP = {}; (filterRut||[]).forEach(function(o){ ORDMAP[o.id]=o; });
     }).join('');
     body.innerHTML = '<table class="mv-dash-table"><thead><tr><th>Código</th><th>Cliente / RUT</th><th>Estado</th><th>Acción</th></tr></thead><tbody>' + rows + '</tbody></table>';
   }
-  function renderRut(v){ renderPedidos(v); }
+  function renderRut(v){
+    var body = document.getElementById('rut-body');
+    if (!body) return;
+    var raw = (v || '').trim();
+    if (!raw) {
+      body.innerHTML =
+        '<div class="p-4 text-center border rounded-3 bg-light" style="background:#fafdfb !important; border:1px dashed #bbf7d0 !important;">' +
+          '<div class="mb-3 text-success" style="font-size:2.2rem;"><i class="bi bi-person-lines-fill"></i></div>' +
+          '<h5 class="fw-bold text-dark mb-2">Búsqueda 360° de Clientes y Pacientes</h5>' +
+          '<p class="text-secondary small mx-auto mb-3" style="max-width:540px;">' +
+            'Ingresa el <strong>RUT</strong>, <strong>correo electrónico</strong> o <strong>nombre</strong> del cliente para acceder a toda su información en un solo lugar:' +
+          '</p>' +
+          '<div class="row g-2 justify-content-center text-start" style="max-width:680px; margin:0 auto;">' +
+            '<div class="col-md-6">' +
+              '<div class="p-2 border rounded bg-white small d-flex align-items-center gap-2"><i class="bi bi-whatsapp text-success fs-5"></i><div><strong>Ficha y WhatsApp:</strong> contacto directo y datos de despacho.</div></div>' +
+            '</div>' +
+            '<div class="col-md-6">' +
+              '<div class="p-2 border rounded bg-white small d-flex align-items-center gap-2"><i class="bi bi-box-seam text-primary fs-5"></i><div><strong>Pedidos y entregas:</strong> historial de compras, abonos y estado de taller.</div></div>' +
+            '</div>' +
+            '<div class="col-md-6">' +
+              '<div class="p-2 border rounded bg-white small d-flex align-items-center gap-2"><i class="bi bi-calendar2-heart text-danger fs-5"></i><div><strong>Citas médicas:</strong> turnos con tecnólogo y registro de asistencia.</div></div>' +
+            '</div>' +
+            '<div class="col-md-6">' +
+              '<div class="p-2 border rounded bg-white small d-flex align-items-center gap-2"><i class="bi bi-file-earmark-medical text-warning fs-5"></i><div><strong>Recetas ópticas:</strong> graduaciones en archivo y fecha de vigencia.</div></div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      return;
+    }
+
+    body.innerHTML = '<div class="text-center py-5 text-muted"><div class="spinner-border spinner-border-sm text-success me-2" role="status"></div>Consultando base de datos de clientes...</div>';
+
+    api.get('/accounts/buscar-rut/?q=' + encodeURIComponent(raw)).then(function (r){
+      if (!r.ok || !r.data || !Array.isArray(r.data.clientes) || !r.data.clientes.length) {
+        body.innerHTML =
+          '<div class="p-4 text-center border rounded-3 bg-light">' +
+            '<i class="bi bi-search text-muted" style="font-size:2rem;"></i>' +
+            '<h6 class="mt-2 fw-bold text-dark">No se encontraron clientes ni registros</h6>' +
+            '<p class="text-secondary small mb-0">No hay coincidencias para "<strong>' + esc(raw) + '</strong>". Verifica los dígitos del RUT o prueba buscando por correo electrónico o nombre.</p>' +
+          '</div>';
+        return;
+      }
+
+      var clientes = r.data.clientes;
+      var html = '<div class="d-flex flex-column gap-3">';
+
+      clientes.forEach(function (c){
+        var tel = c.telefono || '';
+        var waDig = normWa(tel);
+        var waBtn = waDig
+          ? '<a href="https://wa.me/' + waDig + '?text=' + encodeURIComponent('Hola ' + c.nombre_completo + ', te contactamos de Óptica Matiz Visión.') + '" target="_blank" rel="noopener" class="btn btn-sm btn-success text-white"><i class="bi bi-whatsapp"></i> WhatsApp</a>'
+          : '<button class="btn btn-sm btn-light border" disabled title="Sin teléfono"><i class="bi bi-whatsapp text-muted"></i> Sin WhatsApp</button>';
+
+        var badgeTipo = c.is_guest
+          ? '<span class="badge bg-secondary-subtle text-secondary border ms-1">Invitado</span>'
+          : '<span class="badge bg-success-subtle text-success border border-success-subtle ms-1">Cliente Registrado</span>';
+
+        var dirCompleta = [c.direccion, c.comuna, c.region].filter(Boolean).join(', ') || 'No registrada';
+
+        // Pedidos
+        var pedidosHtml = '';
+        if (c.pedidos && c.pedidos.length) {
+          c.pedidos.forEach(function(o){ ORDMAP[o.id] = o; });
+          var pRows = c.pedidos.map(function (o){
+            var st = o.estado;
+            var saldoBtn = (o.modo_pago === 'ABONO' && !o.saldo_cancelado && Number(o.saldo_pendiente) > 0)
+              ? '<button class="btn btn-outline-mv btn-sm me-1" data-saldo="' + o.id + '"><i class="bi bi-cash-coin"></i> Saldo ' + money(o.saldo_pendiente) + '</button>'
+              : '';
+            var nextDis = (o.modo_pago === 'ABONO' && !o.saldo_cancelado && st === 'LISTO_PARA_RETIRO') ? ' disabled title="Registra el pago del saldo primero"' : '';
+            var cancelBtn = (['PAGADA','EN_PREPARACION','LISTO_PARA_RETIRO'].indexOf(st)!==-1)
+              ? '<button class="btn btn-sm me-1" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;" data-cancela="' + o.id + '" title="Cancelar por quiebre de stock"><i class="bi bi-x-octagon"></i> Cancelar</button>'
+              : '';
+            var acc = cancelBtn + saldoBtn + (NEXT[st] ? '<button class="btn btn-cta btn-sm" data-id="' + o.id + '" data-next="' + NEXT[st] + '"' + nextDis + '>' + esc(LABEL[st]) + '</button>' : '<span class="text-muted">—</span>');
+            var prods = (o.items || []).map(function (it){ return esc(it.producto) + ' ×' + it.cantidad; }).join(', ') || 'Productos ópticos';
+
+            return '<tr>' +
+              '<td data-label="Código"><strong>' + esc(o.codigo) + '</strong><br><small class="text-muted">' + esc(o.fecha) + '</small></td>' +
+              '<td data-label="Productos">' + prods + '</td>' +
+              '<td data-label="Total"><strong>' + money(o.total) + '</strong>' + (o.modo_pago === 'ABONO' ? ' <small class="text-muted d-block">(Abono 50%)</small>' : '') + '</td>' +
+              '<td data-label="Estado"><span class="mv-badge ' + st + '">' + esc(STATE_TXT[st] || st) + '</span></td>' +
+              '<td data-label="Acción" class="mv-td-actions">' + acc + '</td>' +
+            '</tr>';
+          }).join('');
+          pedidosHtml = '<table class="mv-dash-table"><thead><tr><th>Código / Fecha</th><th>Detalle de lentes</th><th>Total</th><th>Estado</th><th>Acción</th></tr></thead><tbody>' + pRows + '</tbody></table>';
+        } else {
+          pedidosHtml = '<div class="small text-muted py-2"><i class="bi bi-info-circle me-1"></i> No tiene pedidos registrados en tienda web.</div>';
+        }
+
+        // Citas
+        var citasHtml = '';
+        if (c.citas && c.citas.length) {
+          citasHtml = c.citas.map(function (ci){
+            var st = ci.estado;
+            var acc = '';
+            var pasada = (ci.fecha && ci.fecha < todayStr());
+            if ((st === 'AGENDADA' || st === 'CONFIRMADA') && !pasada) {
+              acc = '<div class="mv-cita-actions mt-1">' +
+                '<button class="ok" data-cita="' + ci.id + '" data-cstate="COMPLETADA">✓ Asistió</button>' +
+                '<button class="no" data-cita="' + ci.id + '" data-cstate="NO_ASISTIO">✗ No asistió</button>' +
+                '<button class="cancel" data-cita="' + ci.id + '" data-cstate="CANCELADA">Cancelar</button>' +
+              '</div>';
+            }
+            return '<div class="mv-cita-row py-2">' +
+              '<div>' +
+                '<strong><i class="bi bi-calendar-event text-success me-1"></i> ' + esc(ci.fecha) + ' a las ' + esc(ci.hora) + ' hrs</strong><br>' +
+                '<small class="text-muted">' + esc(ci.tecnologo) + ' · ' + esc(ci.sucursal) + '</small>' +
+                acc +
+              '</div>' +
+              '<div class="text-end">' +
+                '<span class="mv-badge ' + st + '">' + esc((st === 'CANCELADA' && pasada) ? 'Cancelada (Inasistencia)' : (STATE_TXT[st] || st)) + '</span>' +
+              '</div>' +
+            '</div>';
+          }).join('');
+        } else {
+          citasHtml = '<div class="small text-muted py-2"><i class="bi bi-info-circle me-1"></i> No registra citas médicas agendadas.</div>';
+        }
+
+        // Recetas
+        var recetasHtml = '';
+        if (c.recetas && c.recetas.length) {
+          recetasHtml = '<div class="d-flex flex-wrap gap-2 mt-1">' + c.recetas.map(function (re){
+            var btnLink = re.archivo_url
+              ? '<a href="' + esc(re.archivo_url) + '" target="_blank" rel="noopener" class="btn btn-sm btn-outline-mv"><i class="bi bi-eye"></i> Ver receta</a>'
+              : '<span class="text-muted small">Sin archivo</span>';
+            return '<div class="border rounded p-2 bg-light d-flex align-items-center justify-content-between gap-3 flex-grow-1" style="max-width:340px;">' +
+              '<div>' +
+                '<strong>' + esc(re.nombre) + '</strong><br>' +
+                '<small class="text-muted">' + esc(re.tipo) + ' · ' + esc(re.fecha) + '</small>' +
+              '</div>' +
+              btnLink +
+            '</div>';
+          }).join('') + '</div>';
+        } else {
+          recetasHtml = '<div class="small text-muted py-2"><i class="bi bi-info-circle me-1"></i> No registra recetas médicas en su archivo.</div>';
+        }
+
+        html +=
+          '<div class="card border rounded-3 shadow-sm mb-3" style="border-color:#e5e7eb !important;">' +
+            '<div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">' +
+              '<div>' +
+                '<h3 class="h5 mb-1 font-head text-dark">' + esc(c.nombre_completo) + badgeTipo + '</h3>' +
+                '<div class="d-flex flex-wrap gap-2 align-items-center small text-muted">' +
+                  '<span><i class="bi bi-person-badge text-success"></i> RUT: <strong>' + esc(fmtRut(c.rut) || 'Sin registrar') + '</strong></span>' +
+                  '<span>·</span>' +
+                  '<span><i class="bi bi-envelope"></i> ' + esc(c.email) + '</span>' +
+                  '<span>·</span>' +
+                  '<span><i class="bi bi-telephone"></i> ' + esc(c.telefono || 'Sin teléfono') + '</span>' +
+                '</div>' +
+                '<div class="small text-muted mt-1"><i class="bi bi-geo-alt"></i> ' + esc(dirCompleta) + '</div>' +
+              '</div>' +
+              '<div>' + waBtn + '</div>' +
+            '</div>' +
+            '<div class="card-body p-3">' +
+              '<div class="mb-3">' +
+                '<h4 class="h6 font-head text-success mb-2"><i class="bi bi-box-seam me-1"></i> Historial de pedidos y compras (' + (c.pedidos ? c.pedidos.length : 0) + ')</h4>' +
+                pedidosHtml +
+              '</div>' +
+              '<hr class="my-3 text-muted">' +
+              '<div class="row g-3">' +
+                '<div class="col-md-7">' +
+                  '<h4 class="h6 font-head text-success mb-2"><i class="bi bi-calendar2-heart me-1"></i> Citas médicas (' + (c.citas ? c.citas.length : 0) + ')</h4>' +
+                  citasHtml +
+                '</div>' +
+                '<div class="col-md-5">' +
+                  '<h4 class="h6 font-head text-success mb-2"><i class="bi bi-file-earmark-medical me-1"></i> Recetas ópticas (' + (c.recetas ? c.recetas.length : 0) + ')</h4>' +
+                  recetasHtml +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      });
+
+      html += '</div>';
+      body.innerHTML = html;
+    }).catch(function (err){
+      console.error(err);
+      body.innerHTML = '<div class="mv-empty text-danger">Error de comunicación con el servidor al buscar el cliente.</div>';
+    });
+  }
 
   function renderDevoluciones(){
     var body = document.getElementById('dev-body');
@@ -205,7 +420,10 @@ ORDMAP = {}; (filterRut||[]).forEach(function(o){ ORDMAP[o.id]=o; });
           '<button class="cancel" data-cita="' + c.id + '" data-cstate="CANCELADA">Cancelar</button>' +
         '</div>';
       }
-      return '<div class="mv-cita-row"><div><strong>' + esc(c.cliente_email) + '</strong><br><small class="text-muted">' + esc(c.tecnologo_nombre) + ' · ' + esc(c.sucursal_nombre) + '</small>' + acc + '</div><div class="text-end"><div>' + esc(String(c.bloque_hora_inicio).slice(0,5)) + '</div><span class="mv-badge ' + st + '">' + esc(st) + '</span></div></div>';
+      var nom = c.cliente_nombre ? (esc(c.cliente_nombre) + ' · ') : '';
+      var rut = c.cliente_rut ? (' <span class="badge bg-light text-dark border ms-1">' + esc(fmtRut(c.cliente_rut)) + '</span>') : '';
+      var tel = c.cliente_telefono ? (' <small class="text-muted"><i class="bi bi-telephone"></i> ' + esc(c.cliente_telefono) + '</small>') : '';
+      return '<div class="mv-cita-row"><div><strong>' + nom + esc(c.cliente_email) + rut + '</strong>' + tel + '<br><small class="text-muted">' + esc(c.tecnologo_nombre) + ' · ' + esc(c.sucursal_nombre) + '</small>' + acc + '</div><div class="text-end"><div>' + esc(String(c.bloque_hora_inicio).slice(0,5)) + '</div><span class="mv-badge ' + st + '">' + esc(st) + '</span></div></div>';
     }).join('');
   }
 

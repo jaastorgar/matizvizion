@@ -25,7 +25,7 @@
   </div>
 </section>
 
-<section class="reveal container mb-5">
+<section class="reveal container mb-5" id="sec-featured">
   <div class="text-center mb-4">
     <h2 class="mv-section-title h3">Productos destacados</h2>
     <p class="mv-section-sub mx-auto mb-0">Lo más elegido por nuestros clientes esta temporada.</p>
@@ -108,7 +108,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'modules/web/home.js' %}"></script>
+<script src="{% static 'modules/web/home.js' %}?v=2"></script>
 <script>
   document.addEventListener('DOMContentLoaded', function () {
     var MV = window.MV;

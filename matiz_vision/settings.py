@@ -80,16 +80,31 @@ TEMPLATES = [
 WSGI_APPLICATION = 'matiz_vision.wsgi.application'
 
 # ==========================================
-# BASE DE DATOS (PostgreSQL)
+# BASE DE DATOS (PostgreSQL o MySQL / MariaDB)
 # ==========================================
+# Soporte para MySQL/MariaDB en cPanel (BanaHosting) vía PyMySQL si está presente
+try:
+    import pymysql
+    pymysql.install_as_MySQLdb()
+except ImportError:
+    pass
+
+DB_ENGINE = config('DB_ENGINE', default='django.db.backends.postgresql')
+DB_PORT_DEFAULT = 3306 if 'mysql' in DB_ENGINE else 5432
+_raw_port = config('DB_PORT', default='')
+try:
+    DB_PORT_VAL = int(_raw_port) if _raw_port else DB_PORT_DEFAULT
+except ValueError:
+    DB_PORT_VAL = DB_PORT_DEFAULT
+
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.postgresql',
+        'ENGINE': DB_ENGINE,
         'NAME': config('DB_NAME'),
         'USER': config('DB_USER'),
         'PASSWORD': config('DB_PASSWORD'),
-        'HOST': config('DB_HOST'),
-        'PORT': config('DB_PORT', cast=int, default=5432),
+        'HOST': config('DB_HOST', default='localhost'),
+        'PORT': DB_PORT_VAL,
     }
 }
 

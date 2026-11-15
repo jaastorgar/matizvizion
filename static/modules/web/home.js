@@ -43,7 +43,13 @@ function initHeroCTA() {
 function renderFeatured(list) {
   var grid = document.getElementById('feat-grid');
   if (!grid) return;
-  if (!list.length) { grid.innerHTML = '<div class="col-12 text-center text-secondary py-4">Pronto tendremos destacados aquí.</div>'; return; }
+  var sec = document.getElementById('sec-featured') || grid.closest('section');
+  if (!list.length) {
+    if (sec) sec.style.display = 'none';
+    grid.innerHTML = '';
+    return;
+  }
+  if (sec) sec.style.display = '';
   grid.innerHTML = list.map(function (p) {
     var stock = Number(p.stock) || 0;
     var stockTxt = stock <= 0 ? '<span class="mv-feat-stock text-danger">Agotado</span>' : '<span class="mv-feat-stock">Stock: ' + stock + '</span>';
@@ -61,10 +67,12 @@ function loadFeatured() {
   var grid = document.getElementById('feat-grid');
   if (!api || !grid) return;
   api.get('/store/productos/').then(function (r) {
-    if (!r.ok || !Array.isArray(r.data)) { grid.innerHTML = '<div class="col-12 text-center text-secondary py-4">No se pudieron cargar los destacados.</div>'; return; }
+    if (!r.ok || !Array.isArray(r.data)) {
+      renderFeatured([]);
+      return;
+    }
     var all = r.data;
     var dest = all.filter(function (p) { return p.destacado === true; });
-    if (!dest.length) dest = all.slice(0, 4);
     var seenG = {};
     dest = dest.filter(function (p) { if (p.grupo) { if (seenG[p.grupo]) return false; seenG[p.grupo] = true; } return true; }).slice(0, 4);
     renderFeatured(dest);

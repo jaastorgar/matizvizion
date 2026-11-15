@@ -6,6 +6,14 @@
   var inpFecha = document.getElementById('r-fecha'), chips = document.getElementById('r-chips');
   var selBox = document.getElementById('r-selected'), btn = document.getElementById('r-confirm'), msg = document.getElementById('r-msg');
   var daysWrap = document.getElementById('r-days');
+  var guestSection = document.getElementById('r-guest-section');
+  var authSection = document.getElementById('r-auth-section');
+  var authUserInfo = document.getElementById('r-auth-user-info');
+  var inpNombre = document.getElementById('r-guest-nombre');
+  var inpRut = document.getElementById('r-guest-rut');
+  var inpEmail = document.getElementById('r-guest-email');
+  var inpTel = document.getElementById('r-guest-telefono');
+  var cbConsent = document.getElementById('r-guest-consent');
   var TEC = [], selectedBloque = null, selectedHi = null, loadedFecha = null;
   var reagendarId = new URLSearchParams(location.search).get('reagendar');
   var DAYS_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -54,6 +62,45 @@
   });
 }
 function tecLabel(t){ return t.nombre + (t.especialidad ? ' (' + t.especialidad + ')' : ''); }
+
+  function rutValido(rut) {
+    var clean = (rut || '').replace(/[^0-9kK]/g, '').toUpperCase();
+    if (clean.length < 2) return false;
+    var cuerpo = clean.slice(0, -1);
+    var dv = clean.slice(-1);
+    var suma = 0, mul = 2;
+    for (var i = cuerpo.length - 1; i >= 0; i--) {
+      suma += parseInt(cuerpo.charAt(i), 10) * mul;
+      mul = (mul === 7) ? 2 : mul + 1;
+    }
+    var res = 11 - (suma % 11);
+    var dvEsperado = (res === 11) ? '0' : (res === 10) ? 'K' : String(res);
+    return dv === dvEsperado;
+  }
+
+  function initAuthSections() {
+    if (auth.isAuthenticated()) {
+      if (guestSection) guestSection.style.display = 'none';
+      if (authSection) authSection.style.display = 'flex';
+      api.get('/accounts/me/').then(function (r) {
+        if (r.ok && r.data) {
+          var nom = ((r.data.first_name || '') + ' ' + (r.data.last_name || '')).trim() || r.data.email;
+          if (authUserInfo) {
+            authUserInfo.innerHTML = 'Agendando cita como: <strong>' + esc(nom) + '</strong> (' + esc(r.data.email) + ')';
+          }
+        }
+      });
+    } else {
+      if (guestSection) guestSection.style.display = 'block';
+      if (authSection) authSection.style.display = 'none';
+      if (inpRut && !inpRut._hasRutListener) {
+        inpRut._hasRutListener = true;
+        inpRut.addEventListener('input', function () {
+          if (MV.formatRut) inpRut.value = MV.formatRut(inpRut.value);
+        });
+      }
+    }
+  }
 
   function fillSelect(el, items, labelFn){
     el.innerHTML = '<option value="">Selecciona…</option>';
@@ -151,31 +198,120 @@ function tecLabel(t){ return t.nombre + (t.especialidad ? ' (' + t.especialidad 
   });
 
   btn.addEventListener('click', function (){
-    if (!auth.isAuthenticated()) { toast('Inicia sesión para continuar.', 'error'); window.location.href = '/login/?next=/citas/'; return; }
-    if (!selectedBloque) return;
-    if (inpFecha.value < todayStr()) { setMsg('No se puede agendar ni reagendar en una fecha pasada.', false); return; }
-    if (selectedHi && isPast(inpFecha.value, selectedHi)) { setMsg('Ese horario ya pasó; elige uno vigente.', false); loadBloques(); return; }
-    if (inpFecha.value !== loadedFecha) { setMsg('Los bloques no coinciden con la fecha seleccionada; recargando.', false); loadBloques(); return; }
+    if (!selectedBloque) {
+      toast('Por favor selecciona un bloque horario.', 'error');
+      return;
+    }
+    if (inpFecha.value < todayStr()) {
+      setMsg('No se puede agendar ni reagendar en una fecha pasada.', false);
+      return;
+    }
+    if (selectedHi && isPast(inpFecha.value, selectedHi)) {
+      setMsg('Ese horario ya pasó; elige uno vigente.', false);
+      loadBloques();
+      return;
+    }
+    if (inpFecha.value !== loadedFecha) {
+      setMsg('Los bloques no coinciden con la fecha seleccionada; recargando.', false);
+      loadBloques();
+      return;
+    }
+
     var modoReagendar = !!reagendarId;
-    btn.disabled = true; btn.textContent = modoReagendar ? 'Reagendando…' : 'Reservando…';
+    var payload = { bloque: Number(selectedBloque) };
+
+    // Si el usuario no está autenticado, validamos sus datos personales de invitado
+    if (!auth.isAuthenticated()) {
+      if (modoReagendar) {
+        toast('Debes iniciar sesión para reagendar tu cita.', 'error');
+        window.location.href = '/login/?next=' + encodeURIComponent(location.pathname + location.search);
+        return;
+      }
+      var nom = inpNombre ? inpNombre.value.trim() : '';
+      var rut = inpRut ? inpRut.value.trim() : '';
+      var email = inpEmail ? inpEmail.value.trim().toLowerCase() : '';
+      var tel = inpTel ? inpTel.value.trim() : '';
+      var consent = cbConsent ? cbConsent.checked : false;
+
+      if (!nom) {
+        toast('Ingresa tu nombre completo para la cita.', 'error');
+        if (inpNombre) inpNombre.focus();
+        return;
+      }
+      if (!rut) {
+        toast('Ingresa tu RUT.', 'error');
+        if (inpRut) inpRut.focus();
+        return;
+      }
+      if (!rutValido(rut)) {
+        toast('El RUT ingresado no es válido (revisa dígitos y dígito verificador).', 'error');
+        if (inpRut) inpRut.focus();
+        return;
+      }
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        toast('Ingresa un correo electrónico válido.', 'error');
+        if (inpEmail) inpEmail.focus();
+        return;
+      }
+      if (!tel || tel.replace(/\D/g, '').length < 8) {
+        toast('Ingresa un teléfono o WhatsApp de contacto válido (mínimo 8 dígitos).', 'error');
+        if (inpTel) inpTel.focus();
+        return;
+      }
+      if (!consent) {
+        toast('Debes autorizar el tratamiento de datos de salud para agendar tu examen visual.', 'error');
+        return;
+      }
+
+      payload.guest_nombre = nom;
+      payload.guest_rut = rut;
+      payload.guest_email = email;
+      payload.guest_telefono = tel;
+      payload.consiente_salud = true;
+    }
+
+    btn.disabled = true;
+    btn.textContent = modoReagendar ? 'Reagendando…' : 'Reservando…';
     var prom = modoReagendar
-      ? api.post('/appointments/citas/' + reagendarId + '/reagendar/', { body: { bloque: Number(selectedBloque) } })
-      : api.post('/appointments/citas/', { body: { bloque: Number(selectedBloque) } });
+      ? api.post('/appointments/citas/' + reagendarId + '/reagendar/', { body: payload })
+      : api.post('/appointments/citas/', { body: payload });
+
     prom.then(function (r){
       btn.textContent = modoReagendar ? 'Confirmar reagenda' : 'Confirmar reserva';
       if (r.ok) {
-        if (modoReagendar) { toast('¡Cita reagendada con éxito!', 'success'); setMsg('Tu cita fue movida al nuevo bloque.', true); setTimeout(function(){ window.location.href = '/mis-citas/'; }, 900); }
-        else { toast('¡Cita reservada con éxito!', 'success'); setMsg('Cita agendada. Te esperamos.', true); loadBloques(); }
-      } else {
-          var code = r.data && (Array.isArray(r.data.code) ? r.data.code[0] : r.data.code);
-          if (code === 'CONSENTIMIENTO_SALUD_REQUERIDO') {
-            btn.disabled = false; btn.textContent = 'Confirmar reserva';
-            showConsentSalud(function(){ btn.click(); });
-          } else {
-            var m = (r.data && (r.data.error || r.data.detail)) || 'No se pudo completar.';
-            setMsg(m, false); btn.disabled = false;
+        if (modoReagendar) {
+          toast('¡Cita reagendada con éxito!', 'success');
+          setMsg('Tu cita fue movida al nuevo bloque.', true);
+          setTimeout(function(){ window.location.href = '/mis-citas/'; }, 900);
+        } else {
+          if (r.data && r.data.tokens && (auth.setTokens || auth.saveTokens)) {
+            (auth.setTokens || auth.saveTokens)(r.data.tokens.access, r.data.tokens.refresh);
+            initAuthSections();
           }
+          var paciente = (r.data && r.data.cliente_nombre) || (payload.guest_nombre || '');
+          toast('¡Cita reservada con éxito!', 'success');
+          setMsg('¡Cita agendada con éxito' + (paciente ? ' para ' + paciente : '') + '! Te esperamos.', true);
+          resetSelection();
+          loadBloques();
         }
+      } else {
+        var code = r.data && (Array.isArray(r.data.code) ? r.data.code[0] : r.data.code);
+        if (code === 'CONSENTIMIENTO_SALUD_REQUERIDO') {
+          btn.disabled = false;
+          btn.textContent = 'Confirmar reserva';
+          showConsentSalud(function(){ btn.click(); });
+        } else {
+          var m = (r.data && (r.data.error || r.data.detail)) || 'No se pudo completar la reserva.';
+          toast(m, 'error');
+          setMsg(m, false);
+          btn.disabled = false;
+        }
+      }
+    }).catch(function (err) {
+      console.error(err);
+      toast('Error de comunicación con el servidor.', 'error');
+      btn.disabled = false;
+      btn.textContent = modoReagendar ? 'Confirmar reagenda' : 'Confirmar reserva';
     });
   });
 
@@ -215,6 +351,7 @@ function tecLabel(t){ return t.nombre + (t.especialidad ? ' (' + t.especialidad 
   }
 
   buildDays();
+  initAuthSections();
   Promise.all([api.get('/core/sucursales/'), api.get('/appointments/tecnologos/')]).then(function (res){
     var rs = res[0], rt = res[1];
     if (rs.ok && Array.isArray(rs.data)) fillSelect(selSuc, rs.data, function (s){ return s.nombre; });

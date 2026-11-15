@@ -188,12 +188,12 @@ img { max-width: 100%; height: auto; display: block; }
   padding-bottom: .35rem !important;
 }
 .mv-navbar .navbar-brand img {
-  height: 52px !important;
+  height: 60px !important;
   width: auto !important;
 }
 @media (max-width: 576px) {
-  .mv-navbar .navbar-brand img { height: 42px !important; }
-  .mv-footer img { height: 48px !important; }
+  .mv-navbar .navbar-brand img { height: 48px !important; }
+  .mv-footer img { height: 50px !important; }
 }
 
 /* ==========================================================

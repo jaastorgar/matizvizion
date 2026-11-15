@@ -25,9 +25,11 @@ from .views import (
     ConsentimientosView as _ConsentView,
     ExportarDatosPersonalesView,
     SolicitudSupresionView,
+    BuscarClientePorRutView,
 )
 urlpatterns += [
     path('consentimientos/', _ConsentView.as_view(), name='consentimientos'),
     path('exportar-datos/', ExportarDatosPersonalesView.as_view(), name='exportar_datos'),
     path('solicitar-supresion/', SolicitudSupresionView.as_view(), name='solicitar_supresion'),
+    path('buscar-rut/', BuscarClientePorRutView.as_view(), name='buscar_cliente_por_rut'),
 ]

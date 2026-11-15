@@ -45,15 +45,48 @@
     display: block; font-size: .74rem; font-weight: 700; text-transform: uppercase;
     letter-spacing: .06em; color: var(--lead-muted, #6B7280); margin-bottom: .45rem;
   }
-  .mv-field select, .mv-field input[type="date"] {
+  .mv-field select, .mv-field input[type="date"], .mv-field input[type="text"], .mv-field input[type="email"], .mv-field input[type="tel"] {
     width: 100%; padding: .62rem .8rem; border: 1px solid var(--border-color, #e5e7eb);
     border-radius: 11px; font-family: inherit; font-size: .98rem; color: var(--lead-dark, #1f2937);
     background: var(--white, #fff); transition: border-color .15s ease, box-shadow .15s ease;
   }
-  .mv-field select:focus, .mv-field input[type="date"]:focus {
+  .mv-field select:focus, .mv-field input[type="date"]:focus, .mv-field input[type="text"]:focus, .mv-field input[type="email"]:focus, .mv-field input[type="tel"]:focus {
     outline: none; border-color: var(--green-primary, #10B981); box-shadow: 0 0 0 3px rgba(16,185,129,.18);
   }
   .mv-field select:disabled, .mv-field input[type="date"]:disabled { background: var(--lead-light, #f3f4f6); cursor: not-allowed; }
+
+  /* Seccion de datos del paciente (invitado) */
+  .mv-guest-card {
+    margin-top: 1.25rem; padding: 1.15rem 1.25rem; border-radius: 14px;
+    background: #fbfdfc; border: 1px solid rgba(16,185,129,.24);
+    box-shadow: 0 4px 14px rgba(16,185,129,.05);
+    animation: mvRise .35s ease both;
+  }
+  .mv-guest-header { margin-bottom: .85rem; }
+  .mv-guest-badge {
+    display: inline-flex; align-items: center; gap: .4rem;
+    font-size: .76rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em;
+    color: var(--green-dark, #065F46); background: rgba(16,185,129,.14);
+    padding: .25rem .7rem; border-radius: 999px; margin-bottom: .35rem;
+  }
+  .mv-guest-sub { font-size: .88rem; color: var(--lead-muted, #6B7280); margin: 0; }
+  .mv-consent-check {
+    margin-top: .75rem; padding: .75rem .9rem; border-radius: 10px; background: #fff;
+    border: 1px solid var(--border-color, #e5e7eb);
+  }
+  .mv-checkbox-label {
+    display: flex; align-items: flex-start; gap: .6rem; font-size: .84rem;
+    color: var(--lead-dark, #1f2937); cursor: pointer; line-height: 1.4; margin: 0;
+  }
+  .mv-checkbox-label input[type="checkbox"] {
+    margin-top: .2rem; width: 17px; height: 17px; accent-color: var(--green-primary, #10B981); flex-shrink: 0; cursor: pointer;
+  }
+  .mv-checkbox-label a { color: var(--green-dark, #065F46); font-weight: 600; text-decoration: underline; }
+  .mv-auth-box {
+    margin-top: 1.1rem; padding: .75rem 1rem; border-radius: 12px;
+    background: rgba(16,185,129,.08); border: 1px solid rgba(16,185,129,.22);
+    display: flex; align-items: center; gap: .6rem; font-size: .92rem; color: var(--lead-dark, #1f2937);
+  }
 
   /* Fila de dias proximos */
   .mv-days { display: flex; gap: .55rem; overflow-x: auto; padding: .2rem .1rem .5rem; scrollbar-width: thin; }
@@ -136,6 +169,48 @@
       <div id="r-chips" class="mv-chips"><span class="mv-empty">Selecciona sucursal, tecnólogo y fecha.</span></div>
     </div>
 
+    <!-- Sección de datos del paciente (para invitados) -->
+    <div id="r-guest-section" class="mv-guest-card" style="display: none;">
+      <div class="mv-guest-header">
+        <span class="mv-guest-badge"><i class="bi bi-person-vcard"></i> Datos personales del paciente</span>
+        <p class="mv-guest-sub">Ingresa tus datos para registrar tu cita clínica. No necesitas estar registrado ni crear contraseña.</p>
+      </div>
+      <div class="mv-reserva-grid">
+        <div class="mv-field">
+          <label for="r-guest-nombre">Nombre completo <span class="text-danger">*</span></label>
+          <input type="text" id="r-guest-nombre" placeholder="Ej: Juan Pérez González" autocomplete="name" />
+        </div>
+        <div class="mv-field">
+          <label for="r-guest-rut">RUT del paciente <span class="text-danger">*</span></label>
+          <input type="text" id="r-guest-rut" placeholder="Ej: 12.345.678-5" maxlength="12" autocomplete="off" />
+        </div>
+      </div>
+      <div class="mv-reserva-grid">
+        <div class="mv-field">
+          <label for="r-guest-email">Correo electrónico <span class="text-danger">*</span></label>
+          <input type="email" id="r-guest-email" placeholder="Ej: juan.perez@correo.cl" autocomplete="email" />
+          <small class="text-muted" style="font-size: .78rem;">Recibirás la confirmación y recordatorio de tu turno.</small>
+        </div>
+        <div class="mv-field">
+          <label for="r-guest-telefono">Teléfono / WhatsApp <span class="text-danger">*</span></label>
+          <input type="tel" id="r-guest-telefono" placeholder="Ej: +56 9 1234 5678" autocomplete="tel" />
+          <small class="text-muted" style="font-size: .78rem;">Para avisarte ante cualquier modificación o recordatorio.</small>
+        </div>
+      </div>
+      <div class="mv-consent-check">
+        <label class="mv-checkbox-label">
+          <input type="checkbox" id="r-guest-consent" checked />
+          <span>Autorizo el tratamiento de mis datos de salud visual para la atención clínica (Ley N° 21.719 sobre Protección de Datos y Ley N° 20.584 de Derechos del Paciente). <a href="/privacidad/" target="_blank" rel="noopener">Ver política de privacidad</a>.</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Sección para usuario autenticado -->
+    <div id="r-auth-section" class="mv-auth-box" style="display: none;">
+      <i class="bi bi-person-check-fill text-success" style="font-size: 1.25rem;"></i>
+      <span id="r-auth-user-info">Agendando con tu cuenta activa</span>
+    </div>
+
     <div id="r-selected" class="mv-selected-box empty">Bloque seleccionado: ninguno</div>
     <button type="button" id="r-confirm" class="mv-reserva-submit" disabled>Confirmar reserva</button>
     <p id="r-msg"></p>
@@ -143,5 +218,5 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-<script src="{% static 'modules/appointments/reserva.js' %}?v=4"></script>
+<script src="{% static 'modules/appointments/reserva.js' %}?v=5"></script>
 {% endblock %}

@@ -9,8 +9,8 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import CustomUser, PerfilCliente
-from .permissions import IsClienteUser
-from .serializers import PerfilClienteSerializer, RegistroClienteSerializer
+from .permissions import IsClienteUser, IsVendedorUser
+from .serializers import PerfilClienteSerializer, RegistroClienteSerializer, normalizar_rut
 
 
 class RegistroClienteView(generics.CreateAPIView):
@@ -423,4 +423,115 @@ class SolicitudSupresionView(APIView):
                 'Conforme a la Ley N° 20.584 y la normativa tributaria chilena, los antecedentes clínicos y boletas previas '
                 'se conservarán en archivo pasivo legal durante los plazos obligatorios de custodia.'
             )
+        })
+
+
+class BuscarClientePorRutView(APIView):
+    """
+    Búsqueda 360° de clientes para personal de tienda (VENDEDOR y ADMIN).
+    Busca por RUT, correo, nombre o teléfono. Retorna la ficha completa del cliente,
+    su historial de compras/pedidos, sus citas médicas y sus recetas ópticas.
+    """
+    permission_classes = [IsAuthenticated, IsVendedorUser]
+
+    def get(self, request):
+        from appointments.models import autocancelar_citas_vencidas
+        autocancelar_citas_vencidas()
+
+        q = (request.query_params.get('q') or request.query_params.get('rut') or '').strip()
+        if not q:
+            return Response({'total': 0, 'clientes': []})
+
+        from django.db.models import Q
+        q_norm = normalizar_rut(q)
+
+        # Buscamos coincidencias en PerfilCliente (RUT), email, nombre, apellido o teléfono
+        query = Q()
+        if q_norm and len(q_norm) >= 2:
+            query = query | Q(perfil_cliente__rut__icontains=q_norm) | Q(telefono__icontains=q_norm)
+        if '@' in q:
+            query = query | Q(email__icontains=q)
+        else:
+            query = query | Q(email__icontains=q) | Q(first_name__icontains=q) | Q(last_name__icontains=q)
+
+        users = CustomUser.objects.filter(query).select_related('perfil_cliente').distinct()[:15]
+
+        clientes_map = {}
+        for u in users:
+            perfil = getattr(u, 'perfil_cliente', None)
+            rut = getattr(perfil, 'rut', '') or ''
+            tel = u.telefono or getattr(perfil, 'telefono', '') or ''
+            dir_str = u.direccion or getattr(perfil, 'direccion', '') or ''
+            comuna = u.comuna or getattr(perfil, 'comuna', '') or ''
+            region = u.region or getattr(perfil, 'region', '') or ''
+
+            # Pedidos del cliente
+            pedidos_list = []
+            for o in u.ordenes.prefetch_related('items__producto').order_by('-creado_en')[:20]:
+                items_data = []
+                for it in o.items.all():
+                    items_data.append({
+                        'producto': it.producto.nombre if it.producto else 'Producto',
+                        'cantidad': it.cantidad,
+                        'precio_unitario': int(it.precio_unitario),
+                        'subtotal': int(it.subtotal),
+                    })
+                pedidos_list.append({
+                    'id': o.id,
+                    'codigo': o.codigo or f"#{o.id}",
+                    'estado': o.estado,
+                    'modo_pago': o.modo_pago,
+                    'saldo_pendiente': int(o.saldo_pendiente) if o.saldo_pendiente else 0,
+                    'saldo_cancelado': getattr(o, 'saldo_cancelado', False),
+                    'total': int(o.total),
+                    'fecha': o.creado_en.strftime('%d/%m/%Y %H:%M') if o.creado_en else '',
+                    'items': items_data
+                })
+
+            # Citas clínicas del cliente
+            citas_list = []
+            for c in u.citas.select_related('bloque__tecnologo__sucursal').order_by('-bloque__fecha', '-bloque__hora_inicio')[:20]:
+                b = c.bloque
+                citas_list.append({
+                    'id': c.id,
+                    'fecha': str(b.fecha) if b else '',
+                    'hora': str(b.hora_inicio)[:5] if b else '',
+                    'hora_fin': str(b.hora_fin)[:5] if b else '',
+                    'tecnologo': b.tecnologo.nombre if b and b.tecnologo else '',
+                    'sucursal': b.tecnologo.sucursal.nombre if b and b.tecnologo and b.tecnologo.sucursal else '',
+                    'estado': c.estado
+                })
+
+            # Recetas médicas / ópticas del cliente
+            recetas_list = []
+            if hasattr(u, 'recetas'):
+                for r in u.recetas.all()[:15]:
+                    recetas_list.append({
+                        'id': r.id,
+                        'nombre': r.nombre or 'Receta óptica',
+                        'tipo': r.get_tipo_display(),
+                        'estado': r.estado,
+                        'vigencia_hasta': str(r.vigencia_hasta) if r.vigencia_hasta else None,
+                        'archivo_url': r.archivo.url if r.archivo else None,
+                        'fecha': r.creado_en.strftime('%d/%m/%Y') if r.creado_en else ''
+                    })
+
+            clientes_map[u.id] = {
+                'id': u.id,
+                'email': u.email,
+                'nombre_completo': u.get_full_name() or u.email,
+                'rut': rut,
+                'telefono': tel,
+                'direccion': dir_str,
+                'comuna': comuna,
+                'region': region,
+                'is_guest': getattr(u, 'is_guest', False),
+                'pedidos': pedidos_list,
+                'citas': citas_list,
+                'recetas': recetas_list
+            }
+
+        return Response({
+            'total': len(clientes_map),
+            'clientes': list(clientes_map.values())
         })

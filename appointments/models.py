@@ -109,6 +109,33 @@ class CitaMedica(models.Model):
         bloque.save(update_fields=['disponible'])
 
 
+def autocancelar_citas_vencidas():
+    """
+    Cancela automáticamente todas las citas médicas cuya fecha u horario ya expiró
+    y que quedaron en estado 'AGENDADA' o 'CONFIRMADA' sin haber sido atendidas.
+    """
+    from django.utils import timezone
+    ahora = timezone.localtime()
+    hoy = ahora.date()
+    hora_actual = ahora.time()
+
+    from django.db.models import Q
+    condicion_pasada = (
+        Q(bloque__fecha__lt=hoy) |
+        Q(bloque__fecha=hoy, bloque__hora_fin__lt=hora_actual)
+    )
+
+    citas_vencidas = CitaMedica.objects.filter(
+        condicion_pasada,
+        estado__in=[EstadoCita.AGENDADA, EstadoCita.CONFIRMADA]
+    )
+
+    ids = list(citas_vencidas.values_list('id', flat=True))
+    if ids:
+        CitaMedica.objects.filter(id__in=ids).update(estado=EstadoCita.CANCELADA)
+    return len(ids)
+
+
 # ---- Signal: mail en alta (agendada) y en cambios de estado (cancelada/completada) ----
 from django.db import transaction as _tx
 from django.db.models.signals import post_save as _post_save_cita

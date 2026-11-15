@@ -15,6 +15,9 @@ class BloqueHorarioSerializer(serializers.ModelSerializer):
 
 class CitaMedicaSerializer(serializers.ModelSerializer):
     cliente_email = serializers.ReadOnlyField(source='cliente.email')
+    cliente_nombre = serializers.SerializerMethodField()
+    cliente_rut = serializers.SerializerMethodField()
+    cliente_telefono = serializers.SerializerMethodField()
     bloque_fecha = serializers.ReadOnlyField(source='bloque.fecha')
     bloque_hora_inicio = serializers.ReadOnlyField(source='bloque.hora_inicio')
     bloque_hora_fin = serializers.ReadOnlyField(source='bloque.hora_fin')
@@ -22,7 +25,29 @@ class CitaMedicaSerializer(serializers.ModelSerializer):
     sucursal_nombre = serializers.ReadOnlyField(source='bloque.tecnologo.sucursal.nombre')
     class Meta:
         model = CitaMedica
-        fields = ['id', 'cliente', 'cliente_email', 'bloque', 'bloque_fecha', 'bloque_hora_inicio',
+        fields = ['id', 'cliente', 'cliente_email', 'cliente_nombre', 'cliente_rut', 'cliente_telefono',
+                  'bloque', 'bloque_fecha', 'bloque_hora_inicio',
                   'bloque_hora_fin', 'tecnologo_nombre', 'sucursal_nombre', 'estado', 'fecha_reserva']
-        read_only_fields = ['id', 'cliente', 'cliente_email', 'bloque_fecha', 'bloque_hora_inicio',
+        read_only_fields = ['id', 'cliente', 'cliente_email', 'cliente_nombre', 'cliente_rut', 'cliente_telefono',
+                            'bloque_fecha', 'bloque_hora_inicio',
                             'bloque_hora_fin', 'tecnologo_nombre', 'sucursal_nombre', 'estado', 'fecha_reserva']
+
+    def get_cliente_nombre(self, obj):
+        if not obj.cliente:
+            return ''
+        full = obj.cliente.get_full_name()
+        return full if full else obj.cliente.email
+
+    def get_cliente_rut(self, obj):
+        if not obj.cliente:
+            return ''
+        perfil = getattr(obj.cliente, 'perfil_cliente', None)
+        return getattr(perfil, 'rut', '') or ''
+
+    def get_cliente_telefono(self, obj):
+        if not obj.cliente:
+            return ''
+        if obj.cliente.telefono:
+            return obj.cliente.telefono
+        perfil = getattr(obj.cliente, 'perfil_cliente', None)
+        return getattr(perfil, 'telefono', '') or ''

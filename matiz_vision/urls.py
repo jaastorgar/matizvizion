@@ -1,10 +1,11 @@
 from django.contrib import admin
 from accounts.auth_login import LoginView
-from django.urls import path, include
+from django.urls import path, include, re_path
 from recetas.views import MisRecetasPage, RecetasStaffPage
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from django.conf import settings
 from django.conf.urls.static import static
+from django.views.static import serve
 from core.kpis_views import KpisView
 
 from core.admin_api import admin_router, StatsView
@@ -34,3 +35,8 @@ urlpatterns = [
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+else:
+    # Respaldo en producción para servir archivos multimedia (recetas, imágenes) si el servidor web no los captura directamente
+    urlpatterns += [
+        re_path(r'^media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}),
+    ]
