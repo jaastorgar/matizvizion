@@ -212,11 +212,23 @@
     </div>
 
     <div id="r-selected" class="mv-selected-box empty">Bloque seleccionado: ninguno</div>
-    <button type="button" id="r-confirm" class="mv-reserva-submit" disabled>Confirmar reserva</button>
+
+    <div id="r-pricing-box" class="mv-auth-box" style="flex-direction:column;align-items:flex-start;gap:.35rem;margin-top:1rem;">
+      <div style="display:flex;align-items:center;justify-content:space-between;width:100%;flex-wrap:wrap;gap:.5rem;">
+        <span style="font-weight:800;color:var(--green-dark,#065F46);"><i class="bi bi-credit-card-2-front-fill"></i> Valor de reserva clínica: $7.000 CLP (Transbank Webpay)</span>
+        <span style="font-size:.75rem;font-weight:700;background:#065F46;color:#fff;padding:.2rem .65rem;border-radius:999px;">¡GRATIS SI COMPRAS TUS LENTES!</span>
+      </div>
+      <div style="font-size:.86rem;color:var(--lead-body,#374151);line-height:1.45;">
+        Al confirmar, tu horario se reserva temporalmente por <strong>10 minutos</strong> mientras completas el pago en Transbank.
+        Si luego compras tus lentes en Óptica Matiz Visión, los <strong>$7.000 se descuentan automáticamente</strong> del valor de tu compra.
+      </div>
+    </div>
+
+    <button type="button" id="r-confirm" class="mv-reserva-submit" disabled>Ir a pagar $7.000 con Webpay Plus</button>
     <p id="r-msg"></p>
   </div>
 </div>
 {% endblock %}
 {% block extra_js %}
-<script src="{% static 'modules/appointments/reserva.js' %}?v=5"></script>
+<script src="{% static 'modules/appointments/reserva.js' %}?v=6"></script>
 {% endblock %}

@@ -216,6 +216,11 @@ X_FRAME_OPTIONS = 'DENY'
 # stock_minimo (por producto, cuando lo agreguemos) o este valor, lo que aplique.
 STOCK_ALERT_THRESHOLD = int(config('STOCK_ALERT_THRESHOLD', default='5'))
 
+# ---- Cobro y reserva temporal de citas clinicas (Transbank) ----
+# Valor de reserva de cita medica ($7.000 CLP), descontable al comprar lentes.
+CITA_PRECIO_CLP = int(config('CITA_PRECIO_CLP', default='7000'))
+CITA_HOLD_MINUTOS = int(config('CITA_HOLD_MINUTOS', default='10'))
+
 # login-recetas
 LOGIN_URL = '/login/'
 LOGIN_REDIRECT_URL = '/'

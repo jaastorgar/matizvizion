@@ -3,12 +3,12 @@
 {% block title %}Resultado del pago — Óptica Matiz Visión{% endblock %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'modules/orders/orders.css' %}" />{% endblock %}
 {% block content %}
-<div id="return-data" data-token="{{ token_ws }}" data-codigo="{{ orden_codigo }}"></div>
+<div id="return-data" data-token="{{ token_ws }}" data-tbk-token="{{ tbk_token }}" data-tipo="{{ tx_tipo }}" data-codigo="{{ orden_codigo }}" data-cita-id="{{ cita_id }}"></div>
 <div id="return-container">
   <div class="mv-result"><div class="icon"><i class="bi bi-hourglass-split"></i></div><h1>Procesando tu pago…</h1><p class="text-secondary">Confirmando la transacción con Transbank.</p></div>
 </div>
 {% endblock %}
-{% block extra_js %}<script src="{% static 'modules/payments/return.js' %}"></script><script>
+{% block extra_js %}<script src="{% static 'modules/payments/return.js' %}?v=2"></script><script>
   // "Ver mis pedidos": verifica/restaura sesion antes de navegar; si no hay sesion,
   // lleva al login con ?next= para volver directo a Mis compras.
   document.addEventListener('click', function (e) {
@@ -31,10 +31,12 @@
 </script>
 <script>
   // La tarjeta de exito la renderiza return.js; observamos el contenedor y
-  // agregamos la nota de boleta apenas aparece el mensaje de confirmacion.
+  // agregamos la nota de boleta apenas aparece el mensaje de confirmacion (solo ordenes).
   (function () {
     var container = document.getElementById('return-container');
+    var dataEl = document.getElementById('return-data');
     if (!container) return;
+    if (dataEl && dataEl.getAttribute('data-tipo') === 'cita') return;
     function tryInject() {
       if (container.querySelector('.mv-boleta-note')) return;
       if (!/Pago exitoso/i.test(container.textContent || '')) return;
@@ -87,6 +89,8 @@
     else { fallback(); }
   }, true);
   function chip() {
+    var d = document.getElementById('return-data');
+    if (d && d.getAttribute('data-tipo') === 'cita') return;
     var c = codigo();
     if (!c) return;
     var card = document.querySelector('#return-container .mv-result') || document.querySelector('#return-container');

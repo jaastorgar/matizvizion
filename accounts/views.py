@@ -248,7 +248,7 @@ class ExportarDatosPersonalesView(APIView):
             })
 
         citas = []
-        for c in CitaMedica.objects.filter(cliente=user).select_related('bloque__tecnologo__sucursal'):
+        for c in CitaMedica.objects.filter(cliente=user).select_related('bloque__tecnologo__sucursal', 'orden_descuento'):
             b = c.bloque
             citas.append({
                 'id': c.id,
@@ -258,6 +258,10 @@ class ExportarDatosPersonalesView(APIView):
                 'hora_fin': str(b.hora_fin)[:5],
                 'tecnologo': b.tecnologo.nombre,
                 'sucursal': b.tecnologo.sucursal.nombre if b.tecnologo.sucursal else '',
+                'monto_consulta': int(c.monto_consulta or 0),
+                'pagada': c.pagada,
+                'descuento_aplicado': c.descuento_aplicado,
+                'orden_descuento': c.orden_descuento.codigo if c.orden_descuento else None,
                 'fecha_reserva': c.fecha_reserva.isoformat() if c.fecha_reserva else None,
             })
 
@@ -276,6 +280,8 @@ class ExportarDatosPersonalesView(APIView):
             ordenes.append({
                 'codigo': o.codigo,
                 'estado': o.get_estado_display(),
+                'subtotal_productos': float(o.subtotal_productos or o.total or 0),
+                'descuento_cita': float(o.descuento_cita or 0),
                 'total': float(o.total or 0),
                 'modo_pago': o.modo_pago,
                 'fecha': o.creado_en.isoformat(),
@@ -483,6 +489,8 @@ class BuscarClientePorRutView(APIView):
                     'modo_pago': o.modo_pago,
                     'saldo_pendiente': int(o.saldo_pendiente) if o.saldo_pendiente else 0,
                     'saldo_cancelado': getattr(o, 'saldo_cancelado', False),
+                    'subtotal_productos': int(o.subtotal_productos or o.total),
+                    'descuento_cita': int(o.descuento_cita or 0),
                     'total': int(o.total),
                     'fecha': o.creado_en.strftime('%d/%m/%Y %H:%M') if o.creado_en else '',
                     'items': items_data
@@ -490,7 +498,7 @@ class BuscarClientePorRutView(APIView):
 
             # Citas clínicas del cliente
             citas_list = []
-            for c in u.citas.select_related('bloque__tecnologo__sucursal').order_by('-bloque__fecha', '-bloque__hora_inicio')[:20]:
+            for c in u.citas.select_related('bloque__tecnologo__sucursal', 'orden_descuento').order_by('-bloque__fecha', '-bloque__hora_inicio')[:20]:
                 b = c.bloque
                 citas_list.append({
                     'id': c.id,
@@ -499,7 +507,11 @@ class BuscarClientePorRutView(APIView):
                     'hora_fin': str(b.hora_fin)[:5] if b else '',
                     'tecnologo': b.tecnologo.nombre if b and b.tecnologo else '',
                     'sucursal': b.tecnologo.sucursal.nombre if b and b.tecnologo and b.tecnologo.sucursal else '',
-                    'estado': c.estado
+                    'estado': c.estado,
+                    'monto_consulta': int(c.monto_consulta or 0),
+                    'pagada': c.pagada,
+                    'descuento_aplicado': c.descuento_aplicado,
+                    'orden_descuento_codigo': c.orden_descuento.codigo if c.orden_descuento else None,
                 })
 
             # Recetas médicas / ópticas del cliente

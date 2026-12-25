@@ -1,4 +1,4 @@
-/* Óptica Matiz Visión — cart.js (Fase 10) */
+/* Óptica Matiz Visión — cart.js */
 (function () {
   'use strict';
   var MV = window.MV;
@@ -8,12 +8,15 @@
   var fmt = new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 });
   function money(n) { return fmt.format(Number(n) || 0); }
 
-  function render(items) {
+  function render(items, credito) {
     if (!items.length) {
       container.innerHTML = '<div class="mv-empty"><p>Tu carrito está vacío.</p><a class="btn btn-cta" href="/catalogo/">Ir al catálogo</a></div>';
       return;
     }
-    var total = items.reduce(function (a, it) { return a + (Number(it.precio_unitario) * Number(it.cantidad)); }, 0);
+    var subtotal = items.reduce(function (a, it) { return a + (Number(it.precio_unitario) * Number(it.cantidad)); }, 0);
+    var desc = (credito && credito.descuento_aplicable > 0) ? Number(credito.descuento_aplicable) : 0;
+    var totalFinal = Math.max(0, subtotal - desc);
+
     var rows = items.map(function (it) {
       return '<div class="mv-summary-item" data-id="' + it.id + '">' +
         '<div>' +
@@ -32,9 +35,25 @@
       '</div>';
     }).join('');
 
+    var creditoHtml = '';
+    if (desc > 0) {
+      creditoHtml =
+        '<div class="mv-summary-item text-success" style="background:#ecfdf5;border-radius:10px;padding:.75rem;margin:.5rem 0;">' +
+          '<div><div class="name"><i class="bi bi-gift-fill"></i> Cita médica gratis por compra de lentes</div>' +
+          '<div class="meta">Descuento automático de tu cita pagada (' + esc(credito.cita_fecha || '') + ')</div></div>' +
+          '<div class="price fw-bold">−' + money(desc) + '</div>' +
+        '</div>';
+    } else if (credito && credito.tiene_credito && !credito.carrito_incluye_lentes) {
+      creditoHtml =
+        '<div class="small text-success mt-2 p-2 rounded" style="background:#ecfdf5;border:1px solid #a7f3d0;">' +
+          '<i class="bi bi-info-circle-fill"></i> Tienes <strong>' + money(credito.monto_descuento) + '</strong> abonados en tu cita médica: agrega un lente o armazón para descontarlos automáticamente.' +
+        '</div>';
+    }
+
     container.innerHTML =
-      '<div class="mv-summary-card p-4">' + rows +
-        '<div class="mv-summary-total"><span>Total</span><span>' + money(total) + '</span></div>' +
+      '<div class="mv-summary-card p-4">' + rows + creditoHtml +
+        (desc > 0 ? '<div class="mv-summary-item text-muted"><div>Subtotal productos</div><div class="price">' + money(subtotal) + '</div></div>' : '') +
+        '<div class="mv-summary-total"><span>Total' + (desc > 0 ? ' a pagar' : '') + '</span><span>' + money(totalFinal) + '</span></div>' +
       '</div>' +
       '<div class="d-flex justify-content-between mt-3">' +
         '<a href="/catalogo/" class="btn btn-outline-mv">← Seguir comprando</a>' +
@@ -43,9 +62,14 @@
   }
 
   function load() {
-    api.get('/orders/carrito/').then(function (r) {
+    Promise.all([
+      api.get('/orders/carrito/'),
+      api.get('/orders/credito-cita/')
+    ]).then(function (res) {
+      var r = res[0], rCred = res[1];
       if (!r.ok || !Array.isArray(r.data)) { container.innerHTML = '<div class="mv-empty">No se pudo cargar el carrito.</div>'; return; }
-      render(r.data);
+      var credito = (rCred && rCred.ok && rCred.data) ? rCred.data : null;
+      render(r.data, credito);
       if (MV.refreshCartBadge) MV.refreshCartBadge();
     });
   }

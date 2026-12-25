@@ -231,10 +231,11 @@ ORDMAP = {}; (filterRut||[]).forEach(function(o){ ORDMAP[o.id]=o; });
             var acc = cancelBtn + saldoBtn + (NEXT[st] ? '<button class="btn btn-cta btn-sm" data-id="' + o.id + '" data-next="' + NEXT[st] + '"' + nextDis + '>' + esc(LABEL[st]) + '</button>' : '<span class="text-muted">—</span>');
             var prods = (o.items || []).map(function (it){ return esc(it.producto) + ' ×' + it.cantidad; }).join(', ') || 'Productos ópticos';
 
+            var descTag = Number(o.descuento_cita) > 0 ? '<small class="text-success d-block"><i class="bi bi-gift"></i> Dcto. cita −' + money(o.descuento_cita) + '</small>' : '';
             return '<tr>' +
               '<td data-label="Código"><strong>' + esc(o.codigo) + '</strong><br><small class="text-muted">' + esc(o.fecha) + '</small></td>' +
               '<td data-label="Productos">' + prods + '</td>' +
-              '<td data-label="Total"><strong>' + money(o.total) + '</strong>' + (o.modo_pago === 'ABONO' ? ' <small class="text-muted d-block">(Abono 50%)</small>' : '') + '</td>' +
+              '<td data-label="Total"><strong>' + money(o.total) + '</strong>' + descTag + (o.modo_pago === 'ABONO' ? ' <small class="text-muted d-block">(Abono 50%)</small>' : '') + '</td>' +
               '<td data-label="Estado"><span class="mv-badge ' + st + '">' + esc(STATE_TXT[st] || st) + '</span></td>' +
               '<td data-label="Acción" class="mv-td-actions">' + acc + '</td>' +
             '</tr>';
@@ -258,10 +259,16 @@ ORDMAP = {}; (filterRut||[]).forEach(function(o){ ORDMAP[o.id]=o; });
                 '<button class="cancel" data-cita="' + ci.id + '" data-cstate="CANCELADA">Cancelar</button>' +
               '</div>';
             }
+            var pagoTag = ci.pagada
+              ? (ci.descuento_aplicado
+                  ? '<small class="text-success d-block"><i class="bi bi-gift"></i> Dcto. aplicado (' + esc(ci.orden_descuento_codigo || '') + ')</small>'
+                  : '<small class="text-success d-block"><i class="bi bi-credit-card"></i> Pagada ' + money(ci.monto_consulta || 7000) + '</small>')
+              : (st === 'PENDIENTE_PAGO' ? '<small class="text-warning d-block">Pend. pago Transbank</small>' : '');
             return '<div class="mv-cita-row py-2">' +
               '<div>' +
                 '<strong><i class="bi bi-calendar-event text-success me-1"></i> ' + esc(ci.fecha) + ' a las ' + esc(ci.hora) + ' hrs</strong><br>' +
                 '<small class="text-muted">' + esc(ci.tecnologo) + ' · ' + esc(ci.sucursal) + '</small>' +
+                pagoTag +
                 acc +
               '</div>' +
               '<div class="text-end">' +
@@ -423,7 +430,12 @@ ORDMAP = {}; (filterRut||[]).forEach(function(o){ ORDMAP[o.id]=o; });
       var nom = c.cliente_nombre ? (esc(c.cliente_nombre) + ' · ') : '';
       var rut = c.cliente_rut ? (' <span class="badge bg-light text-dark border ms-1">' + esc(fmtRut(c.cliente_rut)) + '</span>') : '';
       var tel = c.cliente_telefono ? (' <small class="text-muted"><i class="bi bi-telephone"></i> ' + esc(c.cliente_telefono) + '</small>') : '';
-      return '<div class="mv-cita-row"><div><strong>' + nom + esc(c.cliente_email) + rut + '</strong>' + tel + '<br><small class="text-muted">' + esc(c.tecnologo_nombre) + ' · ' + esc(c.sucursal_nombre) + '</small>' + acc + '</div><div class="text-end"><div>' + esc(String(c.bloque_hora_inicio).slice(0,5)) + '</div><span class="mv-badge ' + st + '">' + esc(st) + '</span></div></div>';
+      var pagoC = c.pagada
+        ? (c.descuento_aplicado
+            ? ' · <span class="text-success small"><i class="bi bi-gift"></i> Dcto. aplicado</span>'
+            : ' · <span class="text-success small"><i class="bi bi-credit-card"></i> Pagada ' + money(c.monto_consulta || 7000) + '</span>')
+        : (st === 'PENDIENTE_PAGO' ? ' · <span class="text-warning small">Pend. pago</span>' : '');
+      return '<div class="mv-cita-row"><div><strong>' + nom + esc(c.cliente_email) + rut + '</strong>' + tel + '<br><small class="text-muted">' + esc(c.tecnologo_nombre) + ' · ' + esc(c.sucursal_nombre) + '</small>' + pagoC + acc + '</div><div class="text-end"><div>' + esc(String(c.bloque_hora_inicio).slice(0,5)) + '</div><span class="mv-badge ' + st + '">' + esc(st) + '</span></div></div>';
     }).join('');
   }
 

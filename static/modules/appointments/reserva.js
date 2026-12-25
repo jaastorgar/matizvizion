@@ -197,6 +197,23 @@ function tecLabel(t){ return t.nombre + (t.especialidad ? ' (' + t.especialidad 
     btn.disabled = false; setMsg('');
   });
 
+  function redirectToWebpay(url, token) {
+    var form = document.createElement('form');
+    form.method = 'POST';
+    form.action = url;
+    var input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = 'token_ws';
+    input.value = token;
+    form.appendChild(input);
+    document.body.appendChild(form);
+    form.submit();
+  }
+
+  function defaultBtnLabel() {
+    return reagendarId ? 'Confirmar reagenda' : 'Ir a pagar $7.000 con Webpay Plus';
+  }
+
   btn.addEventListener('click', function (){
     if (!selectedBloque) {
       toast('Por favor selecciona un bloque horario.', 'error');
@@ -271,15 +288,15 @@ function tecLabel(t){ return t.nombre + (t.especialidad ? ' (' + t.especialidad 
     }
 
     btn.disabled = true;
-    btn.textContent = modoReagendar ? 'Reagendando…' : 'Reservando…';
+    btn.textContent = modoReagendar ? 'Reagendando…' : 'Reservando horario…';
     var prom = modoReagendar
       ? api.post('/appointments/citas/' + reagendarId + '/reagendar/', { body: payload })
       : api.post('/appointments/citas/', { body: payload });
 
     prom.then(function (r){
-      btn.textContent = modoReagendar ? 'Confirmar reagenda' : 'Confirmar reserva';
       if (r.ok) {
         if (modoReagendar) {
+          btn.textContent = defaultBtnLabel();
           toast('¡Cita reagendada con éxito!', 'success');
           setMsg('Tu cita fue movida al nuevo bloque.', true);
           setTimeout(function(){ window.location.href = '/mis-citas/'; }, 900);
@@ -288,17 +305,33 @@ function tecLabel(t){ return t.nombre + (t.especialidad ? ' (' + t.especialidad 
             (auth.setTokens || auth.saveTokens)(r.data.tokens.access, r.data.tokens.refresh);
             initAuthSections();
           }
-          var paciente = (r.data && r.data.cliente_nombre) || (payload.guest_nombre || '');
-          toast('¡Cita reservada con éxito!', 'success');
-          setMsg('¡Cita agendada con éxito' + (paciente ? ' para ' + paciente : '') + '! Te esperamos.', true);
-          resetSelection();
-          loadBloques();
+          var citaId = r.data && r.data.id;
+          btn.textContent = 'Conectando con Transbank…';
+          setMsg('Horario bloqueado por 10 minutos. Redirigiendo a Webpay Plus para pagar $7.000…', true);
+          api.post('/payments/webpay/create/', { body: { cita_id: citaId } }).then(function (rPago) {
+            if (!rPago.ok || !rPago.data || !rPago.data.url || !rPago.data.token) {
+              var errPago = (rPago.data && (rPago.data.error || rPago.data.detail)) || 'No se pudo iniciar el pago en Transbank.';
+              toast(errPago, 'error');
+              setMsg(errPago, false);
+              btn.disabled = false;
+              btn.textContent = defaultBtnLabel();
+              loadBloques();
+              return;
+            }
+            btn.textContent = 'Redirigiendo a Webpay…';
+            redirectToWebpay(rPago.data.url, rPago.data.token);
+          }).catch(function (err) {
+            console.error(err);
+            toast('Error al conectar con Transbank.', 'error');
+            btn.disabled = false;
+            btn.textContent = defaultBtnLabel();
+          });
         }
       } else {
+        btn.textContent = defaultBtnLabel();
         var code = r.data && (Array.isArray(r.data.code) ? r.data.code[0] : r.data.code);
         if (code === 'CONSENTIMIENTO_SALUD_REQUERIDO') {
           btn.disabled = false;
-          btn.textContent = 'Confirmar reserva';
           showConsentSalud(function(){ btn.click(); });
         } else {
           var m = (r.data && (r.data.error || r.data.detail)) || 'No se pudo completar la reserva.';
@@ -311,7 +344,7 @@ function tecLabel(t){ return t.nombre + (t.especialidad ? ' (' + t.especialidad 
       console.error(err);
       toast('Error de comunicación con el servidor.', 'error');
       btn.disabled = false;
-      btn.textContent = modoReagendar ? 'Confirmar reagenda' : 'Confirmar reserva';
+      btn.textContent = defaultBtnLabel();
     });
   });
 
@@ -335,6 +368,10 @@ function tecLabel(t){ return t.nombre + (t.especialidad ? ' (' + t.especialidad 
       card.parentNode.insertBefore(banner, card);
     }
     if (btn) btn.textContent = 'Confirmar reagenda';
+    var pricingBox = document.getElementById('r-pricing-box');
+    if (pricingBox) {
+      pricingBox.innerHTML = '<span><i class="bi bi-check-circle-fill text-success"></i> Estás reagendando una cita ya pagada. El cambio de horario no tiene costo adicional.</span>';
+    }
     api.get('/appointments/citas/' + reagendarId + '/').then(function (r){
       if (!r.ok || !r.data) return;
       var c = r.data;

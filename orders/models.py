@@ -1,3 +1,4 @@
+from decimal import Decimal
 import random
 import uuid
 
@@ -92,6 +93,8 @@ class Orden(models.Model):
         'Codigo de pedido', max_length=20, unique=True, null=True, blank=True,
         help_text='Codigo legible y no secuencial (ej. MV-2026-48271). Se autogenera.'
     )
+    subtotal_productos = models.DecimalField('Subtotal productos', max_digits=10, decimal_places=2, default=0)
+    descuento_cita = models.DecimalField('Descuento por cita pagada', max_digits=10, decimal_places=2, default=0)
     total = models.DecimalField('Total', max_digits=10, decimal_places=2)
     estado = models.CharField('Estado', max_length=20, choices=Estado.choices, default=Estado.PENDIENTE)
     motivo_cancelacion = models.TextField('Motivo de cancelacion', blank=True, default='')
@@ -154,6 +157,8 @@ class Orden(models.Model):
         # el stock reservado debe volver de inmediato al inventario de forma automática.
         if not is_new and self.estado in (self.Estado.CANCELADA, self.Estado.FALLIDA, self.Estado.DEVUELTA) and not self.stock_revertido:
             self.revertir_stock()
+        if not is_new and self.estado in (self.Estado.CANCELADA, self.Estado.FALLIDA):
+            self.liberar_credito_cita()
 
     def puede_cambiar_a(self, nuevo_estado):
         return nuevo_estado in self.TRANSICIONES_PERMITIDAS.get(self.estado, [])
@@ -170,9 +175,22 @@ class Orden(models.Model):
         self.save(update_fields=fields)
         if nuevo_estado in (self.Estado.CANCELADA, self.Estado.FALLIDA, self.Estado.DEVUELTA) and not self.stock_revertido:
             self.revertir_stock()
+        if nuevo_estado in (self.Estado.CANCELADA, self.Estado.FALLIDA):
+            self.liberar_credito_cita()
         HistorialEstado.objects.create(
             orden=self, estado_anterior=estado_anterior, estado_nuevo=nuevo_estado, usuario=usuario
         )
+
+    def liberar_credito_cita(self):
+        """
+        Si esta orden tenía aplicado el descuento de $7.000 de una cita y se cancela o falla el pago,
+        restituye el crédito a la cita para que el cliente pueda usarlo en una compra válida.
+        """
+        from appointments.models import CitaMedica
+        return CitaMedica.objects.filter(
+            orden_descuento=self,
+            descuento_aplicado=True,
+        ).update(descuento_aplicado=False, orden_descuento=None)
 
     def cantidades_devueltas_por_solicitudes(self):
         """
@@ -424,3 +442,7 @@ def _orden_pre_delete_reponer_stock(sender, instance, **kwargs):
             instance.revertir_stock(motivo='Eliminación de orden')
         except Exception:
             pass
+    try:
+        instance.liberar_credito_cita()
+    except Exception:
+        pass

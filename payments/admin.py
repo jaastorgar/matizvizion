@@ -22,6 +22,7 @@ class TransaccionWebpayAdmin(admin.ModelAdmin):
     list_display = (
         'id',
         'orden',
+        'cita',
         'buy_order',
         'amount',
         'status',
@@ -35,6 +36,7 @@ class TransaccionWebpayAdmin(admin.ModelAdmin):
     )
     search_fields = (
         'orden__id',
+        'cita__id',
         'buy_order',
         'session_id',
         'token',
@@ -42,6 +44,7 @@ class TransaccionWebpayAdmin(admin.ModelAdmin):
     )
     readonly_fields = (
         'orden',
+        'cita',
         'buy_order',
         'session_id',
         'token',

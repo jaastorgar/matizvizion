@@ -13,9 +13,38 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from accounts.permissions import IsVendedorUser
+from appointments.models import CitaMedica, EstadoCita
 from store.models import Producto
 
 from .models import Carrito, HistorialEstado, ItemCarrito, ItemOrden, Orden
+
+
+def es_item_lentes(item):
+    """Determina si un item corresponde a lentes/armazones (elegible para descontar la cita)."""
+    if getattr(item, 'tipo_lente', ''):
+        return True
+    prod = getattr(item, 'producto', None)
+    if not prod:
+        return False
+    if getattr(prod, 'configurable_lente', False):
+        return True
+    cat = getattr(prod, 'categoria', None)
+    nombre_cat = (getattr(cat, 'nombre', '') or '').lower()
+    slug_cat = (getattr(cat, 'slug', '') or '').lower()
+    return any(k in nombre_cat or k in slug_cat for k in ('armaz', 'lente', 'cristal', 'optic', 'óptic', 'sol'))
+
+
+def obtener_cita_credito_disponible(user, lock=False):
+    """Retorna la cita médica pagada más antigua del cliente cuyo abono de $7.000 aún no se haya descontado."""
+    qs = CitaMedica.objects.filter(
+        cliente=user,
+        pagada=True,
+        descuento_aplicado=False,
+        estado__in=[EstadoCita.AGENDADA, EstadoCita.CONFIRMADA, EstadoCita.COMPLETADA],
+    ).select_related('bloque__tecnologo__sucursal').order_by('fecha_pago', 'id')
+    if lock:
+        qs = qs.select_for_update()
+    return qs.first()
 from .serializers import (
     ItemCarritoSerializer,
     OrdenSerializer,
@@ -87,7 +116,7 @@ class OrdenViewSet(
     def get_queryset(self):
         qs = Orden.objects.filter(cliente=self.request.user).select_related(
             'cliente'
-        ).prefetch_related('items__producto', 'historial').order_by('-creado_en')
+        ).prefetch_related('items__producto', 'historial', 'citas_descontadas__bloque').order_by('-creado_en')
         # El cliente solo ve sus COMPRAS reales (no reservas pendientes ni intentos fallidos)
         if self.request.user.role == 'CLIENTE':
             qs = qs.filter(estado__in=ESTADOS_COMPRA_CLIENTE)
@@ -97,10 +126,10 @@ class OrdenViewSet(
     def create(self, request, *args, **kwargs):
         carrito = Carrito.objects.filter(
             cliente=request.user
-        ).prefetch_related('items__producto').first()
+        ).prefetch_related('items__producto__categoria').first()
         if not carrito or not carrito.items.exists():
             raise ValidationError({'carrito': 'El carrito esta vacio.'})
-        items = list(carrito.items.select_related('producto').all())
+        items = list(carrito.items.select_related('producto__categoria').all())
         cantidades = defaultdict(int)
         for item in items:
             cantidades[item.producto_id] += item.cantidad
@@ -116,10 +145,20 @@ class OrdenViewSet(
                 raise ValidationError({'cantidad': 'La cantidad debe ser mayor que cero.'})
             if prod.stock < cant:
                 raise ValidationError({'stock': f'Stock insuficiente para {prod.nombre}.'})
-        total = sum(
+        subtotal_productos = sum(
             (productos[pid].precio * c for pid, c in cantidades.items()),
             Decimal('0'),
         )
+
+        # Regla de negocio: si el cliente compra sus lentes y tiene una cita pagada ($7.000),
+        # ese valor se descuenta del total de la compra (la cita queda gratis).
+        incluye_lentes = any(es_item_lentes(it) for it in items)
+        cita_credito = obtener_cita_credito_disponible(request.user, lock=True) if incluye_lentes else None
+        descuento_cita = Decimal('0')
+        if cita_credito is not None:
+            descuento_cita = min(cita_credito.monto_consulta or Decimal('7000'), subtotal_productos)
+        total = max(Decimal('0'), subtotal_productos - descuento_cita)
+
         modo_pago = (request.data.get('modo_pago') or 'COMPLETO').upper()
         if modo_pago not in ('COMPLETO', 'ABONO'):
             raise ValidationError({'modo_pago': 'Modalidad de pago invalida.'})
@@ -127,9 +166,18 @@ class OrdenViewSet(
         if modo_pago == 'ABONO':
             monto_abonado = (total / 2).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         orden = Orden.objects.create(
-            cliente=request.user, total=total, estado=Orden.Estado.PENDIENTE,
-            modo_pago=modo_pago, monto_abonado=monto_abonado,
+            cliente=request.user,
+            subtotal_productos=subtotal_productos,
+            descuento_cita=descuento_cita,
+            total=total,
+            estado=Orden.Estado.PENDIENTE,
+            modo_pago=modo_pago,
+            monto_abonado=monto_abonado,
         )
+        if cita_credito is not None and descuento_cita > 0:
+            cita_credito.descuento_aplicado = True
+            cita_credito.orden_descuento = orden
+            cita_credito.save(update_fields=['descuento_aplicado', 'orden_descuento'])
         HistorialEstado.objects.create(
             orden=orden, estado_anterior='', estado_nuevo=Orden.Estado.PENDIENTE, usuario=request.user
         )
@@ -143,6 +191,11 @@ class OrdenViewSet(
             prod.stock = F('stock') - item.cantidad
             prod.save(update_fields=['stock'])
         carrito.items.all().delete()
+
+        # Si el crédito de $7.000 cubre el 100% del total (total == 0), no requiere Transbank: pasa directo a PAGADA.
+        if total == Decimal('0'):
+            orden.cambiar_estado(Orden.Estado.PAGADA, usuario=request.user)
+
         return Response(self.get_serializer(orden).data, status=status.HTTP_201_CREATED)
 
 class OperacionOrdenViewSet(
@@ -217,6 +270,34 @@ class OperacionOrdenViewSet(
             orden.revertir_stock()
             HistorialEstado.objects.create(orden=orden, estado_anterior=previo, estado_nuevo='CANCELADA', usuario=request.user)
         return Response({'ok': True, 'codigo': orden.codigo})
+
+class CreditoCitaView(APIView):
+    """
+    Informa si el usuario autenticado posee una cita médica pagada ($7.000)
+    disponible para descontar al comprar lentes (cita gratis al comprar lentes).
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        cita = obtener_cita_credito_disponible(request.user, lock=False)
+        carrito = Carrito.objects.filter(cliente=request.user).prefetch_related('items__producto__categoria').first()
+        items = list(carrito.items.all()) if carrito else []
+        incluye_lentes = any(es_item_lentes(it) for it in items)
+        subtotal = sum((it.subtotal for it in items), Decimal('0'))
+        monto_credito = int(cita.monto_consulta or 0) if cita else 0
+        descuento_aplicable = int(min(Decimal(monto_credito), subtotal)) if (cita and incluye_lentes) else 0
+
+        return Response({
+            'tiene_credito': bool(cita),
+            'monto_descuento': monto_credito,
+            'cita_id': cita.id if cita else None,
+            'cita_fecha': cita.bloque.fecha.isoformat() if (cita and cita.bloque) else None,
+            'cita_hora': str(cita.bloque.hora_inicio)[:5] if (cita and cita.bloque) else None,
+            'sucursal': cita.bloque.tecnologo.sucursal.nombre if (cita and cita.bloque and cita.bloque.tecnologo and cita.bloque.tecnologo.sucursal) else '',
+            'carrito_incluye_lentes': incluye_lentes,
+            'descuento_aplicable': descuento_aplicable,
+        })
+
 
 class TrackOrdenView(APIView):
     """

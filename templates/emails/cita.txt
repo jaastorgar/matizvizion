@@ -7,7 +7,8 @@ Fecha: {{ fecha }}
 Hora: {{ hora }}
 Tecnologo: {{ tecnologo }}
 Sucursal: {{ sucursal }}
-
+{% if evento == 'agendada' and pagada %}Pago confirmado via Transbank: {{ monto_consulta }} CLP.
+Recuerda: si compras tus lentes en Matizvision, estos {{ monto_consulta }} se descuentan automaticamente del valor de tu compra (tu cita sale gratis).{% endif %}
 {% if evento == 'cancelada' %}Tu bloque horario quedo liberado para otros pacientes.{% endif %}{% if evento == 'reagendada' %}Tu cita anterior fue liberada y esta es tu nueva hora.{% endif %}
 Matizvision - recupera tus matices
 {% endautoescape %}

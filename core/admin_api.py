@@ -187,7 +187,7 @@ class UsuarioViewSet(AdminMixin, viewsets.ModelViewSet):
         if user.pk == request.user.pk:
             return Response({'error': 'No puedes eliminar tu propio usuario.'}, status=status.HTTP_400_BAD_REQUEST)
         from appointments.models import CitaMedica
-        for c in CitaMedica.objects.filter(cliente=user, estado__in=['AGENDADA', 'CONFIRMADA']).select_related('bloque'):
+        for c in CitaMedica.objects.filter(cliente=user, estado__in=['PENDIENTE_PAGO', 'AGENDADA', 'CONFIRMADA']).select_related('bloque'):
             c.bloque.disponible = True
             c.bloque.save(update_fields=['disponible'])
         return super().destroy(request, *args, **kwargs)

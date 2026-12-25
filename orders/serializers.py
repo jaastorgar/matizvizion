@@ -53,6 +53,8 @@ class OrdenSerializer(serializers.ModelSerializer):
     items = ItemOrdenSerializer(many=True, read_only=True)
     historial = HistorialEstadoSerializer(many=True, read_only=True)
     cliente_telefono = serializers.SerializerMethodField()
+    cita_descontada_id = serializers.SerializerMethodField()
+    cita_descontada_fecha = serializers.SerializerMethodField()
 
     def get_cliente_telefono(self, obj):
         pc = getattr(obj.cliente, 'perfil_cliente', None)
@@ -63,10 +65,26 @@ class OrdenSerializer(serializers.ModelSerializer):
         model = Orden
         fields = [
             'id', 'codigo', 'cliente', 'cliente_email', 'cliente_rut',
-            'total', 'estado', 'creado_en', 'items', 'historial',
-        'cliente_telefono', 'modo_pago', 'monto_abonado', 'saldo_cancelado', 'saldo_pendiente',
+            'subtotal_productos', 'descuento_cita', 'total', 'estado', 'creado_en', 'items', 'historial',
+            'cliente_telefono', 'modo_pago', 'monto_abonado', 'saldo_cancelado', 'saldo_pendiente',
+            'cita_descontada_id', 'cita_descontada_fecha',
         ]
-        read_only_fields = ['id', 'codigo', 'cliente', 'cliente_email', 'cliente_rut', 'total', 'estado', 'creado_en', 'items', 'historial', 'modo_pago', 'monto_abonado', 'saldo_cancelado', 'saldo_pendiente']
+        read_only_fields = [
+            'id', 'codigo', 'cliente', 'cliente_email', 'cliente_rut',
+            'subtotal_productos', 'descuento_cita', 'total', 'estado', 'creado_en', 'items', 'historial',
+            'modo_pago', 'monto_abonado', 'saldo_cancelado', 'saldo_pendiente',
+            'cita_descontada_id', 'cita_descontada_fecha',
+        ]
+
+    def get_cita_descontada_id(self, obj):
+        c = obj.citas_descontadas.first()
+        return c.id if c else None
+
+    def get_cita_descontada_fecha(self, obj):
+        c = obj.citas_descontadas.select_related('bloque').first()
+        if c and c.bloque:
+            return c.bloque.fecha.isoformat()
+        return None
 
     def get_cliente_rut(self, obj):
         try:

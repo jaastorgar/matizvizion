@@ -100,6 +100,8 @@ def notify_orden(orden, estado):
             'estado_label': label,
             'email': orden.cliente.email,
             'items': items,
+            'subtotal': _money(orden.subtotal_productos or orden.total),
+            'descuento_cita': _money(orden.descuento_cita or 0) if getattr(orden, 'descuento_cita', 0) else '',
             'total': _money(orden.total),
         },
         orden.cliente.email,
@@ -121,6 +123,8 @@ def notify_cita(cita, evento):
             'hora': str(b.hora_inicio)[:5],
             'tecnologo': b.tecnologo.nombre,
             'sucursal': b.tecnologo.sucursal.nombre,
+            'pagada': getattr(cita, 'pagada', False),
+            'monto_consulta': _money(getattr(cita, 'monto_consulta', 7000) or 7000),
         },
         cita.cliente.email,
     )

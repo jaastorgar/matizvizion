@@ -1,14 +1,23 @@
-from datetime import date, datetime
-from django.utils import timezone
+from datetime import date, timedelta
+from decimal import Decimal
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from .models import Tecnologo, BloqueHorario, CitaMedica, autocancelar_citas_vencidas
-from .serializers import TecnologoSerializer, BloqueHorarioSerializer, CitaMedicaSerializer
+from .models import (
+    BloqueHorario,
+    CitaMedica,
+    EstadoCita,
+    Tecnologo,
+    autocancelar_citas_vencidas,
+    liberar_citas_pendientes_expiradas,
+)
+from .serializers import BloqueHorarioSerializer, CitaMedicaSerializer, TecnologoSerializer
 
 
 class TecnologoViewSet(viewsets.ReadOnlyModelViewSet):
@@ -22,6 +31,7 @@ class BloqueHorarioViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [AllowAny]
 
     def get_queryset(self):
+        liberar_citas_pendientes_expiradas()
         qs = BloqueHorario.objects.filter(disponible=True, fecha__gte=date.today()).select_related('tecnologo__sucursal')
         s = self.request.query_params.get('sucursal')
         f = self.request.query_params.get('fecha')
@@ -43,7 +53,7 @@ class CitaMedicaViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.R
 
     def get_queryset(self):
         autocancelar_citas_vencidas()
-        qs = CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal')
+        qs = CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal', 'orden_descuento')
         if not self.request.user.is_authenticated:
             return qs.none()
         if self.request.user.role == 'CLIENTE':
@@ -52,6 +62,8 @@ class CitaMedicaViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.R
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
+        liberar_citas_pendientes_expiradas()
+
         user = request.user
         created_tokens = None
 
@@ -167,20 +179,25 @@ class CitaMedicaViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.R
         if bloque.fecha < date.today() or (bloque.fecha == date.today() and bloque.hora_inicio <= timezone.localtime().time()):
             return Response({'error': 'No se puede agendar en una fecha pasada.'}, status=status.HTTP_400_BAD_REQUEST)
 
+        monto_consulta = Decimal(str(getattr(settings, 'CITA_PRECIO_CLP', 7000)))
+        hold_minutos = int(getattr(settings, 'CITA_HOLD_MINUTOS', 10))
+        expira_pago_en = timezone.now() + timedelta(minutes=hold_minutos)
+
         try:
-            cita = CitaMedica.objects.create(cliente=user, bloque=bloque, estado='AGENDADA')
+            cita = CitaMedica.objects.create(
+                cliente=user,
+                bloque=bloque,
+                estado=EstadoCita.PENDIENTE_PAGO,
+                monto_consulta=monto_consulta,
+                pagada=False,
+                expira_pago_en=expira_pago_en,
+            )
         except IntegrityError:
             return Response({'error': 'Este bloque ya fue reservado por otro paciente.'}, status=status.HTTP_400_BAD_REQUEST)
 
         bloque.disponible = False
         bloque.save(update_fields=['disponible'])
-        cita = CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal').get(pk=cita.pk)
-
-        from core.notifications import notify_cita
-        cid = cita.pk
-        transaction.on_commit(lambda: notify_cita(
-            CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal').get(pk=cid), 'agendada'
-        ))
+        cita = CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal', 'orden_descuento').get(pk=cita.pk)
 
         res_data = self.get_serializer(cita).data
         if created_tokens:
@@ -195,15 +212,12 @@ class CitaMedicaViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.R
             return Response({'error': 'No puedes cancelar una cita que no es tuya.'}, status=status.HTTP_403_FORBIDDEN)
         with transaction.atomic():
             cita = CitaMedica.objects.select_for_update().select_related('bloque').get(pk=cita.pk)
-            if cita.estado == 'CANCELADA':
+            if cita.estado == EstadoCita.CANCELADA:
                 return Response(self.get_serializer(cita).data)
-            if cita.estado in ('COMPLETADA', 'NO_ASISTIO'):
+            if cita.estado in (EstadoCita.COMPLETADA, EstadoCita.NO_ASISTIO):
                 return Response({'error': 'No se puede cancelar una cita ya atendida.'}, status=status.HTTP_400_BAD_REQUEST)
-            cita.estado = 'CANCELADA'
-            cita.save(update_fields=['estado'])
-            b = cita.bloque
-            b.disponible = True
-            b.save(update_fields=['disponible'])
+            cita.cancelar()
+        cita = CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal', 'orden_descuento').get(pk=cita.pk)
         return Response(self.get_serializer(cita).data)
 
     @action(detail=True, methods=['post'], url_path='reagendar')
@@ -211,6 +225,7 @@ class CitaMedicaViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.R
         """Traslada la MISMA cita a un bloque nuevo de forma atomica: libera el
         viejo y reserva el nuevo. Si el nuevo ya no esta libre -> rollback y el
         turno actual NO se pierde. NO crea una cita nueva ni borra la vieja."""
+        liberar_citas_pendientes_expiradas()
         nuevo_id = request.data.get('bloque')
         if not nuevo_id:
             return Response({'error': 'Debes indicar el nuevo bloque.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -221,8 +236,8 @@ class CitaMedicaViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.R
                 return Response({'error': 'Cita no encontrada.'}, status=status.HTTP_404_NOT_FOUND)
             if request.user.role == 'CLIENTE' and cita.cliente_id != request.user.id:
                 return Response({'error': 'No puedes reagendar una cita que no es tuya.'}, status=status.HTTP_403_FORBIDDEN)
-            if cita.estado not in ('AGENDADA', 'CONFIRMADA'):
-                return Response({'error': 'Solo se puede reagendar una cita agendada.'}, status=status.HTTP_400_BAD_REQUEST)
+            if cita.estado not in (EstadoCita.AGENDADA, EstadoCita.CONFIRMADA):
+                return Response({'error': 'Solo se puede reagendar una cita agendada y pagada.'}, status=status.HTTP_400_BAD_REQUEST)
             viejo = cita.bloque
             if str(viejo.id) == str(nuevo_id):
                 return Response(self.get_serializer(cita).data)
@@ -232,14 +247,18 @@ class CitaMedicaViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.R
                 return Response({'error': 'El nuevo bloque ya no esta disponible.'}, status=status.HTTP_400_BAD_REQUEST)
             if nuevo.fecha < date.today() or (nuevo.fecha == date.today() and nuevo.hora_inicio <= timezone.localtime().time()):
                 return Response({'error': 'No se puede reagendar a una fecha pasada.'}, status=status.HTTP_400_BAD_REQUEST)
-            viejo.disponible = True
-            viejo.save(update_fields=['disponible'])
             cita.bloque = nuevo
-            cita.estado = 'AGENDADA'
+            cita.estado = EstadoCita.AGENDADA
             cita.save(update_fields=['bloque', 'estado'])
+            if not CitaMedica.objects.filter(
+                bloque=viejo,
+                estado__in=[EstadoCita.PENDIENTE_PAGO, EstadoCita.AGENDADA, EstadoCita.CONFIRMADA, EstadoCita.COMPLETADA],
+            ).exists():
+                viejo.disponible = True
+                viejo.save(update_fields=['disponible'])
             nuevo.disponible = False
             nuevo.save(update_fields=['disponible'])
-        cita = CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal').get(pk=pk)
+        cita = CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal', 'orden_descuento').get(pk=pk)
         from django.db import transaction as _tx
         from core.notifications import notify_cita
         cid = cita.pk
@@ -252,21 +271,20 @@ class CitaMedicaViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.R
         if request.user.role not in ('VENDEDOR', 'ADMIN'):
             return Response({'error': 'Solo vendedores o administradores.'}, status=status.HTTP_403_FORBIDDEN)
         nuevo = request.data.get('estado')
-        if nuevo not in ('COMPLETADA', 'NO_ASISTIO', 'CANCELADA'):
+        if nuevo not in (EstadoCita.COMPLETADA, EstadoCita.NO_ASISTIO, EstadoCita.CANCELADA):
             return Response({'error': 'Estado invalido.'}, status=status.HTTP_400_BAD_REQUEST)
         with transaction.atomic():
             cita = CitaMedica.objects.select_for_update().select_related('bloque').get(pk=pk)
             if cita.estado == nuevo:
                 return Response(self.get_serializer(cita).data)
-            if cita.estado in ('COMPLETADA', 'NO_ASISTIO') and nuevo == 'CANCELADA':
+            if cita.estado in (EstadoCita.COMPLETADA, EstadoCita.NO_ASISTIO) and nuevo == EstadoCita.CANCELADA:
                 return Response({'error': 'No se puede cancelar una cita ya atendida.'}, status=status.HTTP_400_BAD_REQUEST)
-            cita.estado = nuevo
-            cita.save(update_fields=['estado'])
-            if nuevo == 'CANCELADA':
-                b = cita.bloque
-                b.disponible = True
-                b.save(update_fields=['disponible'])
-        cita = CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal').get(pk=pk)
+            if nuevo == EstadoCita.CANCELADA:
+                cita.cancelar()
+            else:
+                cita.estado = nuevo
+                cita.save(update_fields=['estado'])
+        cita = CitaMedica.objects.select_related('cliente', 'bloque__tecnologo__sucursal', 'orden_descuento').get(pk=pk)
         return Response(self.get_serializer(cita).data)
 
     @action(detail=True, methods=['post'], url_path='completar')
@@ -274,8 +292,8 @@ class CitaMedicaViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.R
         if request.user.role not in ('VENDEDOR', 'ADMIN'):
             return Response({'error': 'Solo vendedores o administradores.'}, status=status.HTTP_403_FORBIDDEN)
         cita = self.get_object()
-        if cita.estado == 'CANCELADA':
+        if cita.estado == EstadoCita.CANCELADA:
             return Response({'error': 'No se puede completar una cita cancelada.'}, status=status.HTTP_400_BAD_REQUEST)
-        cita.estado = 'COMPLETADA'
+        cita.estado = EstadoCita.COMPLETADA
         cita.save(update_fields=['estado'])
         return Response(self.get_serializer(cita).data)

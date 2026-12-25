@@ -21,18 +21,30 @@ def checkout(request):
 
 @csrf_exempt
 def pago_retorno(request):
-    token_ws = request.GET.get('token_ws', '')
+    token_ws = request.GET.get('token_ws') or request.POST.get('token_ws') or ''
+    tbk_token = request.GET.get('TBK_TOKEN') or request.POST.get('TBK_TOKEN') or ''
+    lookup_token = token_ws or tbk_token
     orden_codigo = ''
+    tx_tipo = 'orden'
+    cita_id = ''
     try:
         from payments.models import TransaccionWebpay
-        tx = TransaccionWebpay.objects.select_related('orden').filter(token=token_ws).first()
-        if tx is not None and tx.orden_id:
-            orden_codigo = tx.orden.codigo or ''
+        tx = TransaccionWebpay.objects.select_related('orden', 'cita').filter(token=lookup_token).first()
+        if tx is not None:
+            if tx.cita_id:
+                tx_tipo = 'cita'
+                cita_id = str(tx.cita_id)
+            elif tx.orden_id:
+                tx_tipo = 'orden'
+                orden_codigo = tx.orden.codigo or ''
     except Exception:
         orden_codigo = ''
     return render(request, 'modules/payments/return.html', {
         'token_ws': token_ws,
+        'tbk_token': tbk_token,
+        'tx_tipo': tx_tipo,
         'orden_codigo': orden_codigo,
+        'cita_id': cita_id,
     })
 
 def reserva(request):
@@ -76,8 +88,8 @@ def administracion(request):
 
 def inicio(request):
     return render(request, 'modules/admin/inicio.html')
+
 def mi_perfil(request):
-    from django.shortcuts import render
     return render(request, 'modules/admin/perfil_staff.html')
 
 def metricas(request):
@@ -85,7 +97,6 @@ def metricas(request):
 
 def terminos(request):
     return render(request, 'modules/web/terminos.html')
-
 
 def privacidad(request):
     return render(request, 'modules/web/privacidad.html')

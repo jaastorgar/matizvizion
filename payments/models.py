@@ -17,7 +17,16 @@ class TransaccionWebpay(models.Model):
     orden = models.ForeignKey(
         Orden,
         on_delete=models.CASCADE,
-        related_name='transacciones'
+        related_name='transacciones',
+        null=True,
+        blank=True,
+    )
+    cita = models.ForeignKey(
+        'appointments.CitaMedica',
+        on_delete=models.CASCADE,
+        related_name='transacciones',
+        null=True,
+        blank=True,
     )
     buy_order = models.CharField(
         'Orden de compra',
@@ -83,9 +92,18 @@ class TransaccionWebpay(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=['orden'],
-                condition=models.Q(status='AUTHORIZED'),
+                condition=models.Q(status='AUTHORIZED', orden__isnull=False),
                 name='unique_transaccion_autorizada_por_orden'
-            )
+            ),
+            models.UniqueConstraint(
+                fields=['cita'],
+                condition=models.Q(status='AUTHORIZED', cita__isnull=False),
+                name='unique_transaccion_autorizada_por_cita'
+            ),
+            models.CheckConstraint(
+                condition=models.Q(orden__isnull=False) | models.Q(cita__isnull=False),
+                name='transaccion_webpay_tiene_destino'
+            ),
         ]
 
     def __str__(self):

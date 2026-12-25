@@ -1,4 +1,4 @@
-/* Óptica Matiz Visión — checkout.js (modalidad: pago completo o abono 50%) */
+/* Óptica Matiz Visión — checkout.js (modalidad: pago completo o abono 50% + descuento por cita pagada) */
 (function () {
 'use strict';
 var MV = window.MV;
@@ -8,6 +8,8 @@ var container = document.getElementById('checkout-container');
 var fmt = new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 });
 function money(n) { return fmt.format(Number(n) || 0); }
 var modoPago = 'COMPLETO';
+var SUBTOTAL = 0;
+var DESCUENTO_CITA = 0;
 var TOTAL = 0;
 
 function redirectToWebpay(url, token) {
@@ -20,7 +22,7 @@ function redirectToWebpay(url, token) {
 function abono() { return Math.round(TOTAL / 2); }
 function breakdownHtml() {
   if (modoPago === 'ABONO') {
-    return '<div class="mv-summary-item"><div><div class="name">Abono hoy (Webpay)</div><div class="meta">50% del total</div></div><div class="price">' + money(abono()) + '</div></div>' +
+    return '<div class="mv-summary-item"><div><div class="name">Abono hoy (Webpay)</div><div class="meta">50% del total a pagar</div></div><div class="price">' + money(abono()) + '</div></div>' +
            '<div class="mv-summary-item"><div><div class="name">Saldo al retirar en tienda</div><div class="meta">Se cancela al recibir tu compra</div></div><div class="price">' + money(TOTAL - abono()) + '</div></div>';
   }
   return '<div class="mv-summary-item"><div><div class="name">Pagarás ahora con Webpay</div><div class="meta">Pago completo</div></div><div class="price">' + money(TOTAL) + '</div></div>';
@@ -28,18 +30,36 @@ function breakdownHtml() {
 function payLabel() {
   return modoPago === 'ABONO' ? ('Abonar ' + money(abono()) + ' con Webpay Plus') : ('Pagar ' + money(TOTAL) + ' con Webpay Plus');
 }
-function render(items, userConsents) {
+function render(items, userConsents, creditoCita) {
   userConsents = userConsents || {};
+  creditoCita = creditoCita || {};
   if (!items.length) {
     container.innerHTML = '<div class="mv-empty"><p>No hay productos para pagar.</p><a class="btn btn-cta" href="/catalogo/">Ir al catálogo</a></div>';
     return;
   }
-  TOTAL = items.reduce(function (a, it) { return a + (Number(it.precio_unitario) * Number(it.cantidad)); }, 0);
+  SUBTOTAL = items.reduce(function (a, it) { return a + (Number(it.precio_unitario) * Number(it.cantidad)); }, 0);
+  DESCUENTO_CITA = (creditoCita.descuento_aplicable > 0) ? Number(creditoCita.descuento_aplicable) : 0;
+  TOTAL = Math.max(0, SUBTOTAL - DESCUENTO_CITA);
+
   var rows = items.map(function (it) {
     return '<div class="mv-summary-item">' +
       '<div><div class="name">' + esc(it.producto_nombre) + '</div><div class="meta">Cantidad: ' + it.cantidad + (it.tipo_lente ? ' · <i class="bi bi-bullseye"></i> ' + esc(it.tipo_lente_display || '') + ' / ' + esc(it.uso_lente_display || '') : '') + '</div></div>' +
       '<div class="price">' + money(it.precio_unitario * it.cantidad) + '</div></div>';
   }).join('');
+
+  var descuentoRow = '';
+  if (DESCUENTO_CITA > 0) {
+    descuentoRow =
+      '<div class="mv-summary-item text-success" style="background:#ecfdf5;border-radius:10px;padding:.75rem;margin:.6rem 0;">' +
+        '<div>' +
+          '<div class="name"><i class="bi bi-gift-fill"></i> Cita médica gratis por compra de lentes</div>' +
+          '<div class="meta">Abono de cita pagada (' + esc(creditoCita.cita_fecha || '') + (creditoCita.cita_hora ? ' · ' + esc(creditoCita.cita_hora) + ' hrs' : '') + ')</div>' +
+        '</div>' +
+        '<div class="price fw-bold">−' + money(DESCUENTO_CITA) + '</div>' +
+      '</div>' +
+      '<div class="mv-summary-item text-muted"><div>Subtotal productos</div><div class="price">' + money(SUBTOTAL) + '</div></div>';
+  }
+
   var tieneLentes = items.some(function (it) { return !!it.tipo_lente; });
 
   // Solo solicitamos consentimientos que NO hayan sido otorgados previamente
@@ -71,7 +91,7 @@ function render(items, userConsents) {
   }
 
   container.innerHTML =
-    '<div class="mv-summary-card p-4">' + rows +
+    '<div class="mv-summary-card p-4">' + rows + descuentoRow +
       '<div class="mv-summary-total"><span>Total compra</span><span>' + money(TOTAL) + '</span></div></div>' +
     '<div class="mv-summary-card p-4 mt-3">' +
       '<div class="mv-summary-eyebrow"><i class="bi bi-credit-card"></i> Modalidad de pago</div>' +
@@ -127,6 +147,11 @@ function pay() {
       var m = (rOrden.data && (rOrden.data.error || rOrden.data.detail)) || 'No se pudo crear la orden.';
       showError(m); btn.disabled = false; btn.textContent = payLabel(); return;
     }
+    if (rOrden.data && (rOrden.data.estado === 'PAGADA' || Number(rOrden.data.total) <= 0)) {
+      toast('¡Compra confirmada usando el abono de tu cita médica!', 'success');
+      window.location.href = '/mis-compras/';
+      return;
+    }
     var ordenId = rOrden.data.id;
     btn.textContent = 'Conectando con Transbank…';
     return api.post('/payments/webpay/create/', { body: { orden_id: ordenId } }).then(function (rPago) {
@@ -142,16 +167,19 @@ function pay() {
 function load() {
   Promise.all([
     api.get('/orders/carrito/'),
-    api.get('/accounts/consentimientos/')
+    api.get('/accounts/consentimientos/'),
+    api.get('/orders/credito-cita/')
   ]).then(function (results) {
     var rCart = results[0];
     var rConsent = results[1];
+    var rCred = results[2];
     if (!rCart.ok || !Array.isArray(rCart.data)) {
       container.innerHTML = '<div class="mv-empty">No se pudo cargar el resumen.</div>';
       return;
     }
     var userConsents = (rConsent && rConsent.ok && rConsent.data) ? rConsent.data : {};
-    render(rCart.data, userConsents);
+    var creditoCita = (rCred && rCred.ok && rCred.data) ? rCred.data : {};
+    render(rCart.data, userConsents, creditoCita);
   }).catch(function () {
     container.innerHTML = '<div class="mv-empty">Error al cargar el resumen de compra.</div>';
   });

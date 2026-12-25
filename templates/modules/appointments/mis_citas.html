@@ -1,7 +1,7 @@
 {% extends 'shared/base.html' %}
 {% load static %}
 {% block title %}Mis citas — Matizvisión{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'modules/auth/perfil.css' %}" />{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'modules/auth/perfil.css' %}?v=2" />{% endblock %}
 <link rel="stylesheet" href="{% static 'modules/appointments/citas-responsive.css' %}" />
 {% block content %}
 <div class="row justify-content-center">
@@ -14,4 +14,4 @@
   </div>
 </div>
 {% endblock %}
-{% block extra_js %}<script src="{% static 'modules/appointments/mis_citas.js' %}?v=2"></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'modules/appointments/mis_citas.js' %}?v=3"></script>{% endblock %}

@@ -20,8 +20,8 @@ class BloqueHorarioAdmin(admin.ModelAdmin):
 
 @admin.register(models.CitaMedica)
 class CitaMedicaAdmin(admin.ModelAdmin):
-    list_display = ('id', 'cliente', 'bloque', 'estado', 'fecha_reserva')
-    list_filter = ('estado',)
+    list_display = ('id', 'cliente', 'bloque', 'estado', 'monto_consulta', 'pagada', 'descuento_aplicado', 'orden_descuento', 'fecha_reserva')
+    list_filter = ('estado', 'pagada', 'descuento_aplicado')
     search_fields = ('cliente__email',)
     actions = ['completar', 'cancelar']
 

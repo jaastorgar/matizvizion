@@ -1,8 +1,14 @@
+from datetime import date, time, timedelta
 from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from appointments.models import BloqueHorario, CitaMedica, EstadoCita, Tecnologo
+from core.models import Sucursal
 from store.models import Categoria, Producto
-from orders.models import EstadoOrden, ItemOrden, Orden, ResolucionDevolucion, SolicitudDevolucion
+from orders.models import Carrito, EstadoOrden, ItemCarrito, ItemOrden, Orden, ResolucionDevolucion, SolicitudDevolucion
 
 User = get_user_model()
 
@@ -166,3 +172,139 @@ class StockAutomaticoRestorationTests(TestCase):
         orden.delete()
         self.producto.refresh_from_db()
         self.assertEqual(self.producto.stock, 10)
+
+
+class DescuentoCitaPorCompraLentesTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            email='comprador_cita@matizvision.cl',
+            password='Password123!',
+            role='CLIENTE',
+        )
+        self.cat_armazon = Categoria.objects.create(nombre='Armazón')
+        self.cat_accesorio = Categoria.objects.create(nombre='Accesorios')
+        self.lente = Producto.objects.create(
+            categoria=self.cat_armazon,
+            nombre='Armazón Clásico',
+            sku='ARM-CLA-01',
+            precio=Decimal('60000.00'),
+            stock=10,
+            configurable_lente=True,
+        )
+        self.accesorio = Producto.objects.create(
+            categoria=self.cat_accesorio,
+            nombre='Paño Microfibra',
+            sku='ACC-PAN-01',
+            precio=Decimal('10000.00'),
+            stock=10,
+            configurable_lente=False,
+        )
+        self.sucursal = Sucursal.objects.create(
+            nombre='Sucursal Central',
+            direccion='Av. Central 500',
+            telefono='+56911112222',
+        )
+        self.tecnologo = Tecnologo.objects.create(
+            sucursal=self.sucursal,
+            nombre='Dra. Ana Pérez',
+            rut='11222333-9',
+            especialidad='Optometría',
+        )
+        self.bloque = BloqueHorario.objects.create(
+            tecnologo=self.tecnologo,
+            fecha=date.today() + timedelta(days=3),
+            hora_inicio=time(15, 0),
+            hora_fin=time(15, 30),
+            disponible=False,
+        )
+        self.cita = CitaMedica.objects.create(
+            cliente=self.user,
+            bloque=self.bloque,
+            estado=EstadoCita.AGENDADA,
+            monto_consulta=Decimal('7000.00'),
+            pagada=True,
+            fecha_pago=timezone.now(),
+        )
+        self.carrito = Carrito.objects.create(cliente=self.user)
+
+    def test_compra_lentes_descuenta_7000_de_cita_pagada_una_sola_vez(self):
+        ItemCarrito.objects.create(carrito=self.carrito, producto=self.lente, cantidad=1, tipo_lente='MONOFOCAL', uso_lente='LEJOS')
+        self.client.force_authenticate(user=self.user)
+
+        res_cred = self.client.get('/api/orders/credito-cita/')
+        self.assertEqual(res_cred.status_code, 200)
+        self.assertTrue(res_cred.data['tiene_credito'])
+        self.assertTrue(res_cred.data['carrito_incluye_lentes'])
+        self.assertEqual(res_cred.data['descuento_aplicable'], 7000)
+
+        res_ord = self.client.post('/api/orders/ordenes/', {'modo_pago': 'COMPLETO'}, format='json')
+        self.assertEqual(res_ord.status_code, 201)
+        self.assertEqual(Decimal(str(res_ord.data['subtotal_productos'])), Decimal('60000.00'))
+        self.assertEqual(Decimal(str(res_ord.data['descuento_cita'])), Decimal('7000.00'))
+        self.assertEqual(Decimal(str(res_ord.data['total'])), Decimal('53000.00'))
+
+        self.cita.refresh_from_db()
+        self.assertTrue(self.cita.descuento_aplicado)
+        self.assertEqual(self.cita.orden_descuento_id, res_ord.data['id'])
+
+        # Segunda compra de lentes no vuelve a descontar la misma cita
+        ItemCarrito.objects.create(carrito=self.carrito, producto=self.lente, cantidad=1, tipo_lente='MONOFOCAL', uso_lente='LEJOS')
+        res_ord2 = self.client.post('/api/orders/ordenes/', {'modo_pago': 'COMPLETO'}, format='json')
+        self.assertEqual(res_ord2.status_code, 201)
+        self.assertEqual(Decimal(str(res_ord2.data['descuento_cita'])), Decimal('0.00'))
+        self.assertEqual(Decimal(str(res_ord2.data['total'])), Decimal('60000.00'))
+
+    def test_compra_solo_accesorio_no_consume_credito_cita(self):
+        ItemCarrito.objects.create(carrito=self.carrito, producto=self.accesorio, cantidad=1)
+        self.client.force_authenticate(user=self.user)
+
+        res_cred = self.client.get('/api/orders/credito-cita/')
+        self.assertEqual(res_cred.status_code, 200)
+        self.assertTrue(res_cred.data['tiene_credito'])
+        self.assertFalse(res_cred.data['carrito_incluye_lentes'])
+        self.assertEqual(res_cred.data['descuento_aplicable'], 0)
+
+        res_ord = self.client.post('/api/orders/ordenes/', {'modo_pago': 'COMPLETO'}, format='json')
+        self.assertEqual(res_ord.status_code, 201)
+        self.assertEqual(Decimal(str(res_ord.data['descuento_cita'])), Decimal('0.00'))
+        self.assertEqual(Decimal(str(res_ord.data['total'])), Decimal('10000.00'))
+
+        self.cita.refresh_from_db()
+        self.assertFalse(self.cita.descuento_aplicado)
+
+    def test_orden_fallida_restituye_credito_cita(self):
+        ItemCarrito.objects.create(carrito=self.carrito, producto=self.lente, cantidad=1, tipo_lente='MONOFOCAL', uso_lente='LEJOS')
+        self.client.force_authenticate(user=self.user)
+
+        res_ord = self.client.post('/api/orders/ordenes/', {'modo_pago': 'ABONO'}, format='json')
+        self.assertEqual(res_ord.status_code, 201)
+        # 50% de 53000 = 26500
+        self.assertEqual(Decimal(str(res_ord.data['monto_abonado'])), Decimal('26500.00'))
+
+        orden = Orden.objects.get(pk=res_ord.data['id'])
+        self.cita.refresh_from_db()
+        self.assertTrue(self.cita.descuento_aplicado)
+
+        orden.cambiar_estado(EstadoOrden.FALLIDA)
+        self.cita.refresh_from_db()
+        self.assertFalse(self.cita.descuento_aplicado)
+        self.assertIsNone(self.cita.orden_descuento)
+
+    def test_lente_cubierto_al_100_por_cita_pasa_a_pagada_sin_webpay(self):
+        lente_economico = Producto.objects.create(
+            categoria=self.cat_armazon,
+            nombre='Armazón Promo',
+            sku='ARM-PRO-01',
+            precio=Decimal('6000.00'),
+            stock=5,
+            configurable_lente=True,
+        )
+        ItemCarrito.objects.create(carrito=self.carrito, producto=lente_economico, cantidad=1, tipo_lente='MONOFOCAL', uso_lente='CERCA')
+        self.client.force_authenticate(user=self.user)
+
+        res_ord = self.client.post('/api/orders/ordenes/', {'modo_pago': 'COMPLETO'}, format='json')
+        self.assertEqual(res_ord.status_code, 201)
+        self.assertEqual(Decimal(str(res_ord.data['descuento_cita'])), Decimal('6000.00'))
+        self.assertEqual(Decimal(str(res_ord.data['total'])), Decimal('0.00'))
+        self.assertEqual(res_ord.data['estado'], EstadoOrden.PAGADA)

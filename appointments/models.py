@@ -1,9 +1,11 @@
+from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
 
 class EstadoCita(models.TextChoices):
+    PENDIENTE_PAGO = 'PENDIENTE_PAGO', 'Pendiente de pago'
     AGENDADA = 'AGENDADA', 'Agendada'
     CONFIRMADA = 'CONFIRMADA', 'Confirmada'
     COMPLETADA = 'COMPLETADA', 'Completada'
@@ -77,8 +79,20 @@ class BloqueHorario(models.Model):
 class CitaMedica(models.Model):
     Estado = EstadoCita
     cliente = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='citas')
-    bloque = models.OneToOneField(BloqueHorario, on_delete=models.PROTECT, related_name='cita')
-    estado = models.CharField('Estado', max_length=20, choices=EstadoCita.choices, default=EstadoCita.AGENDADA, db_index=True)
+    bloque = models.ForeignKey(BloqueHorario, on_delete=models.PROTECT, related_name='citas')
+    estado = models.CharField('Estado', max_length=20, choices=EstadoCita.choices, default=EstadoCita.PENDIENTE_PAGO, db_index=True)
+    monto_consulta = models.DecimalField('Monto consulta (CLP)', max_digits=10, decimal_places=2, default=Decimal('7000'))
+    pagada = models.BooleanField('Pagada vía Transbank', default=False, db_index=True)
+    fecha_pago = models.DateTimeField('Fecha de pago', null=True, blank=True)
+    expira_pago_en = models.DateTimeField('Expira reserva temporal', null=True, blank=True, db_index=True)
+    descuento_aplicado = models.BooleanField('Crédito aplicado en compra de lentes', default=False, db_index=True)
+    orden_descuento = models.ForeignKey(
+        'orders.Orden',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='citas_descontadas',
+    )
     fecha_reserva = models.DateTimeField('Fecha de reserva', auto_now_add=True)
 
     class Meta:
@@ -86,8 +100,21 @@ class CitaMedica(models.Model):
         verbose_name_plural = 'Citas médicas'
         ordering = ['-fecha_reserva']
         constraints = [
-            models.CheckConstraint(condition=models.Q(estado__in=EstadoCita.values), name='cita_estado_valido')
+            models.CheckConstraint(condition=models.Q(estado__in=EstadoCita.values), name='cita_estado_valido'),
+            models.UniqueConstraint(
+                fields=['bloque'],
+                condition=models.Q(estado__in=['PENDIENTE_PAGO', 'AGENDADA', 'CONFIRMADA', 'COMPLETADA']),
+                name='unique_cita_activa_por_bloque',
+            ),
         ]
+
+    @property
+    def tiene_credito_lentes(self):
+        return (
+            self.pagada
+            and not self.descuento_aplicado
+            and self.estado in (EstadoCita.AGENDADA, EstadoCita.CONFIRMADA, EstadoCita.COMPLETADA)
+        )
 
     def __str__(self):
         return f"Cita #{self.id}: {self.cliente.email} - {self.bloque}"
@@ -103,17 +130,69 @@ class CitaMedica(models.Model):
         if self.estado == EstadoCita.CANCELADA:
             return
         self.estado = EstadoCita.CANCELADA
-        self.save(update_fields=['estado'])
+        self.expira_pago_en = None
+        self.save(update_fields=['estado', 'expira_pago_en'])
         bloque = self.bloque
-        bloque.disponible = True
-        bloque.save(update_fields=['disponible'])
+        if not CitaMedica.objects.filter(
+            bloque=bloque,
+            estado__in=[EstadoCita.PENDIENTE_PAGO, EstadoCita.AGENDADA, EstadoCita.CONFIRMADA, EstadoCita.COMPLETADA],
+        ).exists():
+            bloque.disponible = True
+            bloque.save(update_fields=['disponible'])
+
+
+def liberar_citas_pendientes_expiradas():
+    """
+    Libera automáticamente las reservas temporales en estado PENDIENTE_PAGO
+    cuyo plazo de pago (por defecto 10 minutos) ya expiró.
+    """
+    from django.db import transaction
+    from django.utils import timezone
+    from payments.models import EstadoTransaccion, TransaccionWebpay
+
+    ahora = timezone.now()
+    expiradas_ids = list(
+        CitaMedica.objects.filter(
+            estado=EstadoCita.PENDIENTE_PAGO,
+            expira_pago_en__isnull=False,
+            expira_pago_en__lte=ahora,
+        ).values_list('id', flat=True)
+    )
+    if not expiradas_ids:
+        return 0
+
+    liberadas = 0
+    with transaction.atomic():
+        citas = list(
+            CitaMedica.objects.select_for_update()
+            .select_related('bloque')
+            .filter(id__in=expiradas_ids, estado=EstadoCita.PENDIENTE_PAGO)
+        )
+        for c in citas:
+            c.estado = EstadoCita.CANCELADA
+            c.expira_pago_en = None
+            c.save(update_fields=['estado', 'expira_pago_en'])
+            TransaccionWebpay.objects.filter(
+                cita=c, status=EstadoTransaccion.INICIADA
+            ).update(status=EstadoTransaccion.EXPIRADA)
+            if not CitaMedica.objects.filter(
+                bloque=c.bloque,
+                estado__in=[EstadoCita.PENDIENTE_PAGO, EstadoCita.AGENDADA, EstadoCita.CONFIRMADA, EstadoCita.COMPLETADA],
+            ).exists():
+                c.bloque.disponible = True
+                c.bloque.save(update_fields=['disponible'])
+            liberadas += 1
+    return liberadas
 
 
 def autocancelar_citas_vencidas():
     """
     Cancela automáticamente todas las citas médicas cuya fecha u horario ya expiró
-    y que quedaron en estado 'AGENDADA' o 'CONFIRMADA' sin haber sido atendidas.
+    y que quedaron en estado 'AGENDADA' o 'CONFIRMADA' sin haber sido atendidas,
+    y libera también reservas temporales de pago expiradas.
     """
+    liberar_citas_pendientes_expiradas()
+
     from django.utils import timezone
     ahora = timezone.localtime()
     hoy = ahora.date()
@@ -136,7 +215,7 @@ def autocancelar_citas_vencidas():
     return len(ids)
 
 
-# ---- Signal: mail en alta (agendada) y en cambios de estado (cancelada/completada) ----
+# ---- Signal: mail en alta/confirmación de pago (agendada) y en cambios de estado (cancelada/completada) ----
 from django.db import transaction as _tx
 from django.db.models.signals import post_save as _post_save_cita
 from django.dispatch import receiver as _receiver_cita
@@ -154,12 +233,20 @@ def _enviar_mail_cita(cita_id, evento):
 @_receiver_cita(_post_save_cita, sender=CitaMedica)
 def _cita_mail(sender, instance, created, **kwargs):
     if created:
+        if instance.estado == EstadoCita.PENDIENTE_PAGO:
+            return
         evento = 'agendada'
     else:
         prev = getattr(instance, '_prev_estado', None)
         if prev is None or prev == instance.estado:
             return
-        evento = {'CANCELADA': 'cancelada', 'COMPLETADA': 'completada'}.get(instance.estado)
+        if prev == EstadoCita.PENDIENTE_PAGO and instance.estado == EstadoCita.AGENDADA:
+            evento = 'agendada'
+        elif prev == EstadoCita.PENDIENTE_PAGO and instance.estado == EstadoCita.CANCELADA:
+            # Expiró o fue rechazada antes de pagarse: no enviar correo de cancelación de cita confirmada
+            return
+        else:
+            evento = {'CANCELADA': 'cancelada', 'COMPLETADA': 'completada'}.get(instance.estado)
         if not evento:
             return
     cid = instance.pk

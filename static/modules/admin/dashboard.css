@@ -25,6 +25,7 @@
 .mv-dash-table th { color: var(--lead-muted, #6B7280); text-transform: uppercase; font-size: .72rem; letter-spacing: .04em; }
 
 .mv-badge { display: inline-block; padding: .15rem .55rem; border-radius: 999px; font-size: .75rem; font-weight: 700; }
+.mv-badge.PENDIENTE, .mv-badge.PENDIENTE_PAGO { background: rgba(245,158,11,.18); color: #92400e; }
 .mv-badge.PAGADA { background: rgba(16,185,129,.15); color: var(--green-dark); }
 .mv-badge.EN_PREPARACION { background: rgba(245,158,11,.18); color: #92400e; }
 .mv-badge.ENVIADA { background: rgba(59,130,246,.15); color: #1e40af; }
