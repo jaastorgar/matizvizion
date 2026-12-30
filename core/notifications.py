@@ -103,6 +103,7 @@ def notify_orden(orden, estado):
             'subtotal': _money(orden.subtotal_productos or orden.total),
             'descuento_cita': _money(orden.descuento_cita or 0) if getattr(orden, 'descuento_cita', 0) else '',
             'total': _money(orden.total),
+            'site_url': getattr(settings, 'SITE_URL', 'http://localhost:8000').rstrip('/'),
         },
         orden.cliente.email,
     )

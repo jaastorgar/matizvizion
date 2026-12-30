@@ -169,8 +169,9 @@ function applyFilters(skipSyncUrl) {
   renderDestacados(destFiltered);
 }
 function doAdd(btn, cfg) {
-  if (!MV.auth.isAuthenticated()) { MV.ensureGuest().then(function (ok) { if (ok) { doAdd(btn); } }); return; }
+  if (!MV.auth.isAuthenticated()) { MV.ensureGuest().then(function (ok) { if (ok) { doAdd(btn, cfg); } }); return; }
   var id = btn.getAttribute('data-id');
+  var prevHtml = btn.innerHTML;
   btn.disabled = true; btn.textContent = '…';
   api.post('/orders/carrito/', { body: { producto: Number(id), cantidad: 1, tipo_lente: (cfg && cfg.tipo) || '', uso_lente: (cfg && cfg.uso) || '' } }).then(function (r) {
     if (r.ok) {
@@ -179,7 +180,7 @@ function doAdd(btn, cfg) {
         sl.outerHTML = qtySlotHtml(id, r.data.id, r.data.cantidad, stockOf(id));
       });
       toast('Producto agregado al carrito.', 'success'); badge();
-    } else { toast(errMsg(r), 'error'); btn.disabled = false; btn.textContent = '+ Agregar'; }
+    } else { toast(errMsg(r), 'error'); btn.disabled = false; btn.innerHTML = prevHtml; }
   });
 }
 function doInc(btn) {
@@ -190,7 +191,7 @@ function doInc(btn) {
   btn.disabled = true; if (decBtn) decBtn.disabled = true;
   api.patch('/orders/carrito/' + item + '/', { body: { cantidad: nueva } }).then(function (r) {
     if (r.ok) {
-      cartMap[id] = { item_id: item, cantidad: r.data.cantidad };
+      cartMap[id] = { item_id: item, cantidad: r.data.cantidad, tipo_lente: r.data.tipo_lente, tipo_lente_display: r.data.tipo_lente_display, uso_lente_display: r.data.uso_lente_display };
       document.querySelectorAll('.mv-add-slot[data-id="' + id + '"]').forEach(function (sl) {
         var qNum = sl.querySelector('.mv-q-num');
         var incB = sl.querySelector('.mv-q-inc');
@@ -222,7 +223,7 @@ function doDec(btn) {
   } else {
     api.patch('/orders/carrito/' + item + '/', { body: { cantidad: nueva } }).then(function (r) {
       if (r.ok) {
-        cartMap[id] = { item_id: item, cantidad: r.data.cantidad };
+        cartMap[id] = { item_id: item, cantidad: r.data.cantidad, tipo_lente: r.data.tipo_lente, tipo_lente_display: r.data.tipo_lente_display, uso_lente_display: r.data.uso_lente_display };
         document.querySelectorAll('.mv-add-slot[data-id="' + id + '"]').forEach(function (sl) {
           var qNum = sl.querySelector('.mv-q-num');
           var incB = sl.querySelector('.mv-q-inc');

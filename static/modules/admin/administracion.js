@@ -36,7 +36,7 @@
         {n:'activo',l:'Activo',t:'check'}, {n:'destacado',l:'Destacado',t:'check'}, {n:'grupo',l:'Grupo (colores)',t:'text'}, {n:'color',l:'Color',t:'text'}, {n:'configurable_lente',l:'Configurable como lente',t:'check'}, {n:'descripcion',l:'Descripción',t:'text'}, {n:'imagen',l:'Imagen del producto',t:'file'} ] },
     { key: 'categorias', label: 'Categorías', icon: 'bi-tags', ep: '/admin/categorias/',
       cols: [['nombre','Nombre'],['slug','Slug'],['orden','Orden']],
-      fields: [ {n:'nombre',l:'Nombre',t:'text'}, {n:'orden',l:'Orden',t:'number'}, {n:'grupo',l:'Grupo (colores)',t:'text'}, {n:'color',l:'Color',t:'text'}, {n:'configurable_lente',l:'Configurable como lente',t:'check'}, {n:'descripcion',l:'Descripción',t:'text'} ] },
+      fields: [ {n:'nombre',l:'Nombre',t:'text'}, {n:'orden',l:'Orden',t:'number'}, {n:'descripcion',l:'Descripción',t:'text'} ] },
     { key: 'tecnologos', label: 'Tecnólogos', icon: 'bi-person-badge', ep: '/admin/tecnologos/',
       cols: [['nombre','Nombre'],['especialidad','Especialidad'],['sucursal','Sucursal'],['activo','Activo']],
       fields: [ {n:'nombre',l:'Nombre',t:'text'}, {n:'rut',l:'RUT',t:'text'}, {n:'especialidad',l:'Especialidad',t:'text'},
@@ -104,12 +104,12 @@
     ]).then(function (res){
       var TEC = (res[0].ok && Array.isArray(res[0].data)) ? res[0].data : []; cacheOpts['/admin/tecnologos/'] = TEC;
       var BLO = (res[1].ok && Array.isArray(res[1].data)) ? res[1].data : [];
-      var CIT = (res[2].ok && res[2].data && Array.isArray(res[2].data.citas)) ? res[2].data.citas : [];
-      var tecIds = {};
+      var CIT = (res[2].ok && Array.isArray(res[2].data)) ? res[2].data : ((res[2].ok && res[2].data && Array.isArray(res[2].data.citas)) ? res[2].data.citas : []);
+      var tecNames = {};
       var tecs = TEC.filter(function (t){ return String(t.sucursal) === String(id); });
-      tecs.forEach(function (t){ tecIds[t.id] = true; });
+      tecs.forEach(function (t){ tecNames[t.nombre] = true; });
       var bloIds = {}; BLO.forEach(function (b){ bloIds[b.id] = true; });
-      var citas = CIT.filter(function (c){ return bloIds[c.bloque] || (tecIds[c.tecnologo] || String(c.sucursal) === String(id)); });
+      var citas = CIT.filter(function (c){ return bloIds[c.bloque] || (suc.nombre && c.sucursal_nombre === suc.nombre) || tecNames[c.tecnologo_nombre]; });
       var d = new Date(); var hoy = d.getFullYear() + '-' + (d.getMonth()+1<10?'0':'') + (d.getMonth()+1) + '-' + (d.getDate()<10?'0':'') + d.getDate();
       var citasHoy = citas.filter(function (c){ return c.bloque_fecha === hoy && (c.estado==='AGENDADA'||c.estado==='CONFIRMADA'); });
       var html = '<button class="btn btn-outline-mv btn-sm" data-back style="margin-bottom:1rem;"><i class="bi bi-arrow-left"></i> Volver a Mis Ópticas</button>';

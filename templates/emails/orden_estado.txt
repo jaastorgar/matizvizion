@@ -10,7 +10,7 @@ Descuento por cita medica pagada (cita gratis por compra de lentes): -{{ descuen
 {% endif %}Total: {{ total }}
 
 {% if estado_clave == 'lista_retiro' %}Ya puedes pasar a retirarlo por la sucursal con tu codigo de pedido.{% endif %}{% if estado_clave == 'entregada' %}Gracias por tu compra. Recuerda que cuentas con garantia de satisfaccion.{% endif %}{% if estado_clave == 'devuelta' %}Tu devolucion por garantia fue procesada y el producto volvio a inventario.{% endif %}
-Puedes ver el seguimiento en: http://localhost:8000/seguir/?codigo={{ codigo }}
+Puedes ver el seguimiento en: {{ site_url|default:"http://localhost:8000" }}/seguir/?codigo={{ codigo }}
 
 Matizvision - recupera tus matices
 {% endautoescape %}
